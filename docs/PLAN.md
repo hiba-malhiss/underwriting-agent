@@ -108,14 +108,25 @@ Applicant docs ─► read (OCR) ─► LLM fills parameter values (with sources
   - **E. Answer key:** the rules a sample guideline should give, written by hand, and a script
     that compares a proposal with it: found, missed, extra. It measures whether a change (prompt,
     steps, model) made extraction better
+  - **F. A document rule names its document:** a `require_document` rule has a
+    `required_document` (e.g. `ecg`), one of the `document` parameter's allowed values. Checks: it
+    is set for (and only for) `require_document` rules, and the conditions really test that it's
+    missing (`documents_provided not_contains "ecg"`). One document per rule, so the applicant is
+    told exactly which one is missing
 
 **Day 2: check an applicant (nothing about the applicant is saved)**
 - "Check an applicant" page: upload **all** the applicant's documents at once
-- Each document → Document Intelligence → LLM fills the current version's parameters, each value
-  with its source (document, page, quote). The LLM gives numbers in kg / cm directly
+- **The user picks each file's type from a list:** the allowed values of the rulebook's
+  `document` parameter (e.g. `documents_provided`: medical report, ECG, Emirates ID…), so the list
+  follows the guidelines, nothing is built in. A file can have several types (e.g. one scan with
+  the Emirates ID front and back). **Code** fills `documents_provided` from the chosen types: no
+  LLM, no guessing
+- Each document → Document Intelligence → LLM fills the current version's other parameters, each
+  value with its source (document, page, quote). The LLM gives numbers in kg / cm directly
 - Merge the documents' values: same value → two sources; different value → **flagged**
 - Run the rules → the page shows each rule, the value and its source, the guideline quote, and
-  "checked with rulebook version N"
+  "checked with rulebook version N"; and **"Missing documents: ECG, medical report"** from the
+  `required_document` of the document rules that weren't passed
 - The applicant's documents and results are **not stored**: they're read, shown, and gone. Only the
   rules and parameters are saved
 
@@ -152,7 +163,10 @@ Processing happens in the request with a loading spinner (10–30 s per document
 - Applicant status (`new` → `documents uploaded` → `values extracted` → `checked` → `decided`)
 - Page to fix flagged values (conflicts, quote not found, value not in the allowed list)
 - Code converts units and checks allowed values (instead of trusting the LLM)
-- Missing documents from `require_document` rules
+- **Documents, checked more closely:** each document's date read with its quote, and code checks
+  "dated within the last 30 days" / "issued within 6 months" (needs a date operator); a document
+  Document Intelligence can barely read, or an expired one, makes the application **pending**;
+  the LLM **suggests** each file's type with a quote as evidence, and the user confirms it
 - Background processing after upload (status + auto refresh in the UI)
 - Results marked **out of date** when a document or value changes; run the rules again
 - Judgment rules: the LLM gives its view with the quote (still sent to a human)
