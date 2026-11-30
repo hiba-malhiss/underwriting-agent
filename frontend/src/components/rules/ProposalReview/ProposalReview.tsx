@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { SaveIcon } from "lucide-react";
-import type { Parameter, Proposal, Rule } from "@/api/rules";
+import type { Parameter, Proposal, Rule, SuggestedRule } from "@/api/rules";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -31,13 +31,11 @@ export function ProposalReview({
   onSave,
   onCancel,
 }: Props) {
-  // Rules without problems start approved; rules with problems start rejected
+  // Rules nothing was found against start approved; the others start rejected
   const [approved, setApproved] = useState<Set<string>>(
     () =>
       new Set(
-        proposal.rules
-          .filter((r) => r.problems.length === 0)
-          .map((r) => r.rule.name),
+        proposal.rules.filter(looksRight).map((suggested) => suggested.rule.name),
       ),
   );
 
@@ -77,7 +75,8 @@ export function ProposalReview({
         <CardTitle>Suggested rules · {proposal.document}</CardTitle>
         <CardDescription>
           The AI suggests, you decide. Check each rule against its quote, then
-          save. Rules with problems start unticked.
+          save. Rules with problems, or that the judge finds incorrect, start
+          unticked.
           {proposal.based_on_version !== null &&
             ` Saving adds them to version ${proposal.based_on_version} (nothing is removed).`}
         </CardDescription>
@@ -95,12 +94,13 @@ export function ProposalReview({
               </p>
             ) : (
               <ul className="space-y-3">
-                {proposal.rules.map(({ rule, problems }) => (
+                {proposal.rules.map(({ rule, problems, judge_verdict }) => (
                   <RuleItem
                     key={rule.name}
                     rule={rule}
                     parameters={parameters}
                     problems={problems}
+                    judgeVerdict={judge_verdict}
                     before={
                       <input
                         type="checkbox"
@@ -140,6 +140,19 @@ export function ProposalReview({
                   ))}
                 </ul>
               </details>
+            )}
+
+            {proposal.judge_notes.length > 0 && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                <p className="font-medium">
+                  The judge doubts these "no rule" reasons ({proposal.judge_notes.length})
+                </p>
+                <ul className="mt-1 list-disc pl-5">
+                  {proposal.judge_notes.map((note) => (
+                    <li key={note}>{note}</li>
+                  ))}
+                </ul>
+              </div>
             )}
 
             {neededParameters.length > 0 && (
@@ -192,4 +205,8 @@ export function ProposalReview({
       </CardContent>
     </Card>
   );
+}
+
+function looksRight({ problems, judge_verdict }: SuggestedRule) {
+  return problems.length === 0 && judge_verdict?.verdict !== "incorrect";
 }

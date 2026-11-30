@@ -25,7 +25,7 @@ def snapshot(rulebook: Rulebook | None) -> str:
     if rulebook is None or not (rulebook.parameters or rulebook.rules):
         return "(empty: no parameters or rules yet)"
     lines = ["PARAMETERS", *(_parameter_line(p) for p in rulebook.parameters)]
-    lines += ["", "RULES", *(_rule_line(r) for r in rulebook.rules)]
+    lines += ["", "RULES", *(rule_line(r) for r in rulebook.rules)]
     return "\n".join(lines)
 
 
@@ -38,7 +38,7 @@ def _parameter_line(parameter: Parameter) -> str:
     return f"- {parameter.name} ({', '.join(details)}): {parameter.description}"
 
 
-def _rule_line(rule: Rule) -> str:
+def rule_line(rule: Rule) -> str:
     judgment = " (judgment)" if rule.rule_type == "judgment" else ""
     if rule.conditions is None:  # invalid, but old rules may lack them: describe it instead
         return f"- {rule.name}: {rule.description} THEN {rule.outcome}{judgment}"

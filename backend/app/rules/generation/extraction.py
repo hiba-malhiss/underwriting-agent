@@ -12,6 +12,7 @@ Nothing is saved here.
 """
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 from app.infrastructure.document_reader import DocumentText
 from app.rules.domain.models import (
@@ -37,10 +38,22 @@ class SuggestedParameter:
     problems: list[str] = field(default_factory=list)
 
 
+VerdictKind = Literal["correct", "incorrect", "uncertain"]
+
+
+@dataclass(frozen=True)
+class JudgeVerdict:
+    """The judge's view of one rule (judge.py): its reasoning, then the verdict."""
+
+    verdict: VerdictKind
+    reasoning: str
+
+
 @dataclass(frozen=True)
 class SuggestedRule:
     rule: Rule
-    problems: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)  # found by code
+    judge_verdict: JudgeVerdict | None = None  # None: not judged
 
 
 @dataclass(frozen=True)
@@ -54,6 +67,8 @@ class Proposal:
     not_handled: list[str] = field(default_factory=list)  # requirements no rule was written for
     # accept lines with no opposite rule, with the LLM's reason
     requirement_without_rules: list[str] = field(default_factory=list)
+    # the judge's doubts about those lines (incorrect or uncertain)
+    judge_notes: list[str] = field(default_factory=list)
 
 
 def check_suggestions(

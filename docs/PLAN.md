@@ -103,6 +103,10 @@ Applicant docs ─► read (OCR) ─► LLM fills parameter values (with sources
       that needs a rule has one** (an accept line: an opposite rule or a reason), so a missed
       rule shows up as a problem, and the page lists any still missed. Every problem about
       a rule is also shown on that rule, so the reviewer sees what the repairs couldn't fix
+    - **The judge (after the repairs):** an LLM reads each final rule as code writes it ("IF …
+      THEN …"), next to its words and the other requirements, and the accept lines left without
+      a rule; it gives its reasoning then a verdict (correct / incorrect / uncertain). It only
+      advises the reviewer: rules judged incorrect start unticked; it never changes anything
     - **Repair loop:** if a step has problems, they go back to the LLM with its own answer, to
       fix (at most 2 times); the answer with the fewest problems is kept. A repair that answers
       fewer requirements than an earlier answer is never kept. A plain loop, no

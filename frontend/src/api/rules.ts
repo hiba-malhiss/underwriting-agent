@@ -55,15 +55,30 @@ export interface RulebookVersion {
   rules: Rule[];
 }
 
+// The judge (an LLM) read the rule against its words: its reasoning, then the verdict
+export type Verdict = "correct" | "incorrect" | "uncertain";
+
+export interface JudgeVerdict {
+  verdict: Verdict;
+  reasoning: string;
+}
+
+export interface SuggestedRule {
+  rule: Rule;
+  problems: string[]; // found by code
+  judge_verdict: JudgeVerdict | null; // null: not judged
+}
+
 export interface Proposal {
   based_on_version: number | null;
   document: string;
   parameters: { parameter: Parameter; problems: string[] }[];
-  rules: { rule: Rule; problems: string[] }[];
+  rules: SuggestedRule[];
   already_exist: string[]; // left out: the current rulebook already has them
   repair_rounds: number; // how many times the model was asked to fix its answer
   not_handled: string[]; // requirements in the document that no rule was written for
-  requirement_without_rules: string[]; // accept lines with no opposite rule, with the reason
+  requirement_without_rules: string[];
+  judge_notes: string[]; // the judge's doubts about those lines // accept lines with no opposite rule, with the reason
 }
 
 export interface SaveVersionRequest {

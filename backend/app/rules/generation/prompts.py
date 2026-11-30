@@ -15,6 +15,8 @@ wording can be read and changed in one place.
 - أنواع البيانات المسموحة: number, boolean, enum, list, text, date.
 - القوانين تكون automatic أو judgment.
 - نتائج القوانين تكون decline أو refer أو require_document.
+- بعد التصليحات، JUDGE_PROMPT (الحَكَم) بيقرا كل rule مكتوبة بالكود جنب الاقتباس تبعها،
+  وبيعطي سببه وبعدين حكمه: correct أو incorrect أو uncertain. حكمه للمراجِع بس.
 - إذا فشلت الإجابة بالفحص، build_repair_prompt بيرجّع المشاكل للـ LLM ليصلّحها.
 """
 
@@ -23,8 +25,9 @@ import json
 from app.infrastructure.document_reader import DocumentText
 from app.rules.domain.models import Rulebook
 from app.rules.domain.validation import OPERATORS_BY_VALUE_TYPE
+from app.rules.generation.extraction import Proposal
 from app.rules.generation.requirements import CheckedRequirement
-from app.rules.generation.snapshot import snapshot
+from app.rules.generation.snapshot import rule_line, snapshot
 
 _SNAPSHOT_FORMAT = """a snapshot of the CURRENT rulebook (one line per parameter:
 name (kind, type: allowed values, unit): description; one line per rule:
@@ -160,6 +163,66 @@ def build_rules_prompt(requirements: list[CheckedRequirement], current: Rulebook
         for r in requirements
     )
     return f"CURRENT RULEBOOK (snapshot):\n{snapshot(current)}\n\nREQUIREMENTS:\n{listed}"
+
+
+# ---- The judge: does each rule mean what its quote says ----
+
+JUDGE_PROMPT = """You check rules written from health-insurance underwriting guidelines.
+
+You get the parameters (and any current rules), every requirement found in the guidelines (its
+number, page, the outcome the text states, a summary and the exact words), the suggested rules
+as code reads them ("IF conditions THEN outcome") each with the words it comes from, and the
+accept lines that were left without a rule, with the reason.
+
+Rules describe exceptions: an applicant whom no rule catches is accepted on standard terms. A
+"refer" rule for an "accept_with_terms" requirement is right (there is no outcome for terms
+yet). A "decline" rule built from an accept line declines everyone the line doesn't accept.
+
+For each rule, check it against its words AND the other requirements:
+- Does it catch exactly the applicants its words are about? A rule that also catches applicants
+  the words aren't about is wrong (words about applicants with a condition must test that they
+  have it).
+- Is its outcome the one the text gives those applicants? A decline rule must not catch
+  applicants that another requirement accepts, refers or asks a document of.
+For each accept line left without a rule, check the reason is true: everyone else is also
+accepted, or other requirements decide the rest. A reason that only repeats the line is wrong
+when the line says who is eligible (then the others must be declined).
+
+Give ONE verdict for EVERY rule and EVERY accept line left without a rule:
+- "about": the rule's name, or "requirement N" for an accept line left without a rule.
+- "reasoning" (first): one or two sentences: who the rule catches, and what the text says
+  about them.
+- "verdict": "correct" when it does what the text says; "incorrect" when it catches the wrong
+  applicants, lets through ones it should catch, or has the wrong outcome; "uncertain" when the
+  text doesn't settle it.
+Judge only what the rule does, never wording, names, style, or how missing values are
+handled."""
+
+
+def build_judge_prompt(
+    requirements: list[CheckedRequirement], proposal: Proposal, rulebook: Rulebook
+) -> str:
+    """The requirements, each suggested rule as code writes it with its words, and the accept
+    lines left without a rule. `rulebook`: every parameter (current and new) and the current
+    rules."""
+    requirement_lines = [
+        f"{r.number}. (page {r.source.page or '?'}, the text says: {r.outcome}) {r.summary}\n"
+        f'   Text: "{r.source.quote}"'
+        for r in requirements
+    ]
+    rule_lines = [
+        f'{rule_line(suggested.rule)}\n   Words: "{suggested.rule.source.quote}"'
+        for suggested in proposal.rules
+    ]
+    without_rule_lines = [f"- {line}" for line in proposal.requirement_without_rules]
+    return "\n\n".join(
+        [
+            snapshot(rulebook),
+            "REQUIREMENTS:\n" + "\n".join(requirement_lines),
+            "SUGGESTED RULES:\n" + ("\n".join(rule_lines) or "(none)"),
+            "ACCEPT LINES LEFT WITHOUT A RULE:\n" + ("\n".join(without_rule_lines) or "(none)"),
+        ]
+    )
 
 
 # ---- Both steps: fixing an answer ----

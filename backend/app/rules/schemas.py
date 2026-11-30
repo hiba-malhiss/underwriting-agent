@@ -7,7 +7,7 @@ from typing import Self
 from pydantic import BaseModel
 
 from app.rules.domain.models import Parameter, Rule
-from app.rules.generation.extraction import Proposal
+from app.rules.generation.extraction import JudgeVerdict, Proposal
 from app.rules.persistence.repository import RulebookVersion
 
 
@@ -22,7 +22,8 @@ class SuggestedParameterResponse(BaseModel):
 
 class SuggestedRuleResponse(BaseModel):
     rule: Rule
-    problems: list[str]
+    problems: list[str]  # found by code
+    judge_verdict: JudgeVerdict | None  # None: not judged
 
 
 class ProposalResponse(BaseModel):
@@ -34,6 +35,7 @@ class ProposalResponse(BaseModel):
     repair_rounds: int
     not_handled: list[str]  # requirements in the document that no rule was written for
     requirement_without_rules: list[str]  # accept lines with no opposite rule, with the reason
+    judge_notes: list[str]  # the judge's doubts about those lines
 
     @classmethod
     def from_proposal(cls, proposal: Proposal) -> Self:
@@ -44,11 +46,19 @@ class ProposalResponse(BaseModel):
                 SuggestedParameterResponse(parameter=s.parameter, problems=s.problems)
                 for s in proposal.parameters
             ],
-            rules=[SuggestedRuleResponse(rule=s.rule, problems=s.problems) for s in proposal.rules],
+            rules=[
+                SuggestedRuleResponse(
+                    rule=suggested.rule,
+                    problems=suggested.problems,
+                    judge_verdict=suggested.judge_verdict,
+                )
+                for suggested in proposal.rules
+            ],
             already_exist=proposal.already_exist,
             repair_rounds=proposal.repair_rounds,
             not_handled=proposal.not_handled,
             requirement_without_rules=proposal.requirement_without_rules,
+            judge_notes=proposal.judge_notes,
         )
 
 

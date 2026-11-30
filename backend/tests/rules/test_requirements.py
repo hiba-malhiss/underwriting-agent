@@ -5,6 +5,7 @@ import asyncio
 from datetime import UTC, datetime
 
 from app.rules.domain.models import Rulebook
+from app.rules.generation.judge import JudgeAnswer
 from app.rules.generation.prompts import build_requirements_prompt, build_rules_prompt
 from app.rules.generation.requirements import (
     DraftRulebook,
@@ -244,8 +245,12 @@ class FakeRepository:
 class StepModel:
     """Answers each step from its own list, in order (the last one again if asked more)."""
 
-    def __init__(self, step_1: list, step_2: list):
-        self.answers = {RequirementList: step_1, DraftRulebook: step_2}
+    def __init__(self, step_1: list, step_2: list, judge: list | None = None):
+        self.answers = {
+            RequirementList: step_1,
+            DraftRulebook: step_2,
+            JudgeAnswer: judge or [JudgeAnswer(verdicts=[])],
+        }
         self.calls = {output: [] for output in self.answers}
 
     async def structured(self, system, messages, output):
@@ -479,3 +484,34 @@ def test_a_problem_still_there_after_the_repairs_stays_on_the_rule():
         "requirement 1 is an accept line: answer it under acceptances (as the text says it), "
         "not as a rule"
     ]
+
+
+# ---- The judge: reads the final rules once, for the reviewer ----
+
+
+def test_the_judge_reads_the_final_rules_once_and_its_verdict_is_not_sent_back():
+    model = StepModel(
+        [requirements((OVER_65, "decline"))],
+        [draft(("too_old", 1, "decline"))],
+        [
+            JudgeAnswer.model_validate(
+                {
+                    "verdicts": [
+                        {"about": "too_old", "reasoning": "Wrong limit.", "verdict": "incorrect"}
+                    ]
+                }
+            )
+        ],
+    )
+    proposal = propose(model)
+
+    assert len(model.calls[DraftRulebook]) == 1  # no repair because of the judge
+    assert len(model.calls[JudgeAnswer]) == 1
+    assert proposal.rules[0].judge_verdict.verdict == "incorrect"
+    assert proposal.rules[0].problems == []  # the judge's view isn't a code problem
+
+
+def test_no_judge_when_there_is_nothing_to_judge():
+    model = StepModel([requirements((OVER_65, "decline", "max_age"))], [])
+    propose(model, sample_rulebook())
+    assert model.calls[JudgeAnswer] == []

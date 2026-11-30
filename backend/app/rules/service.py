@@ -3,7 +3,8 @@
 - propose_from_guideline: a guideline file → read it → step 1: the LLM lists what it requires
   → step 2: the LLM writes the parameters and rules for it (an accept line's rule is its
   opposite rule, built by code: acceptances.py) → checks (requirements.py, extraction.py), each
-  step with the repair loop (repair.py) → a Proposal. Nothing is saved: a human approves first.
+  step with the repair loop (repair.py) → the judge reads the final rules (judge.py) → a
+  Proposal. Nothing is saved: a human approves first.
 - save_additions: the additions a human approved → version N+1 = all current rules + them.
   Nothing is removed or changed, and it's refused if the rules changed since the proposal.
 
@@ -19,6 +20,7 @@ from app.infrastructure.storage.blob import BlobStore
 from app.rules.domain.models import Rulebook
 from app.rules.domain.validation import ensure_valid
 from app.rules.generation.extraction import Proposal
+from app.rules.generation.judge import judge_proposal
 from app.rules.generation.parameter_checks import merge_parameters
 from app.rules.generation.prompts import (
     REQUIREMENTS_PROMPT,
@@ -95,8 +97,8 @@ class RulesService:
         text: DocumentText,
         current: RulebookVersion | None,
     ) -> tuple[Proposal, int]:
-        """The parameters and rules for the requirements that need one, checked, and every one of
-        those requirements covered by a rule."""
+        """The parameters and rules for the requirements that need one, checked, every one of
+        those requirements answered, then read by the judge."""
         to_add = [r for r in requirements if r.needs_rule]
         version = current.version if current else None
 
@@ -110,7 +112,7 @@ class RulesService:
             return proposal, 0
 
         prompt = build_rules_prompt(to_add, _rulebook(current))
-        return await ask_with_repairs(
+        proposal, repairs = await ask_with_repairs(
             self._model,
             RULES_PROMPT,
             prompt,
@@ -118,6 +120,11 @@ class RulesService:
             check,
             count=count_answered_requirements,
         )
+
+        # The judge reads the final rules once; its verdicts are for the reviewer only
+        if proposal.rules or proposal.requirement_without_rules:
+            proposal = await judge_proposal(self._model, requirements, proposal, _rulebook(current))
+        return proposal, repairs
 
     async def get_current(self) -> RulebookVersion | None:
         return await self._repository.get_current()

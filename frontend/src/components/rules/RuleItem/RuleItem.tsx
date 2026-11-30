@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { AlertTriangleIcon } from "lucide-react";
-import type { Rule } from "@/api/rules";
+import { AlertTriangleIcon, CheckIcon, GavelIcon } from "lucide-react";
+import type { JudgeVerdict, Rule } from "@/api/rules";
 import { Badge } from "@/components/ui/badge";
 import { ConditionTree } from "../ConditionTree/ConditionTree";
 import { OUTCOME_LABELS, type ParameterLookup } from "../ruleText";
@@ -9,13 +9,14 @@ import { SourceQuote } from "../SourceQuote/SourceQuote";
 interface Props {
   rule: Rule;
   parameters: ParameterLookup;
-  problems?: string[];
+  problems?: string[]; // found by code
+  judgeVerdict?: JudgeVerdict | null; // the judge's verdict, on suggested rules
   before?: ReactNode; // e.g. the approve checkbox
 }
 
 // One rule, like a rule engine shows it: IF [conditions] THEN [outcome], with the guideline
 // sentence it comes from (click it to see it in the document)
-export function RuleItem({ rule, parameters, problems = [], before }: Props) {
+export function RuleItem({ rule, parameters, problems = [], judgeVerdict, before }: Props) {
   return (
     <li className="space-y-3 rounded-lg border bg-card p-4">
       <div className="flex items-start gap-3">
@@ -57,7 +58,37 @@ export function RuleItem({ rule, parameters, problems = [], before }: Props) {
           <AlertTriangleIcon className="size-3.5 shrink-0" /> {problem}
         </p>
       ))}
+
+      {judgeVerdict && <JudgeVerdictNote judgeVerdict={judgeVerdict} />}
     </li>
+  );
+}
+
+// Incorrect and uncertain stand out; correct stays quiet (its reasoning on hover)
+function JudgeVerdictNote({ judgeVerdict }: { judgeVerdict: JudgeVerdict }) {
+  if (judgeVerdict.verdict === "correct") {
+    return (
+      <p
+        className="flex items-center gap-1 text-xs text-muted-foreground"
+        title={judgeVerdict.reasoning}
+      >
+        <CheckIcon className="size-3.5 shrink-0" /> The judge finds it correct
+      </p>
+    );
+  }
+  const isIncorrect = judgeVerdict.verdict === "incorrect";
+  return (
+    <p
+      className={`flex items-start gap-1 text-xs ${isIncorrect ? "text-destructive" : "text-amber-700"}`}
+    >
+      <GavelIcon className="mt-0.5 size-3.5 shrink-0" />
+      <span>
+        <span className="font-medium">
+          Judge: {isIncorrect ? "incorrect" : "not sure"}.
+        </span>{" "}
+        {judgeVerdict.reasoning}
+      </span>
+    </p>
   );
 }
 
