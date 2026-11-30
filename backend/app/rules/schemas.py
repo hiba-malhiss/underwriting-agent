@@ -7,8 +7,8 @@ from typing import Self
 from pydantic import BaseModel
 
 from app.rules.domain.models import Parameter, Rule
-from app.rules.generation.extraction import JudgeVerdict, Proposal
-from app.rules.persistence.repository import RulebookVersion
+from app.rules.generation.extraction import JudgeVerdict, Proposal, VerdictKind
+from app.rules.persistence.repository import RulebookVersion, RuleReview
 
 
 class ProposeRequest(BaseModel):
@@ -62,6 +62,23 @@ class ProposalResponse(BaseModel):
         )
 
 
+class RuleReviewRequest(BaseModel):
+    """The reviewer's decision on one suggested rule, with the judge's verdict on it."""
+
+    rule: Rule
+    judge_verdict: VerdictKind | None
+    judge_reasoning: str | None
+    approved: bool
+
+    def to_review(self) -> RuleReview:
+        return RuleReview(
+            rule=self.rule,
+            judge_verdict=self.judge_verdict,
+            judge_reasoning=self.judge_reasoning,
+            approved=self.approved,
+        )
+
+
 class SaveVersionRequest(BaseModel):
     """The additions a human approved, and the version the proposal was based on."""
 
@@ -69,6 +86,12 @@ class SaveVersionRequest(BaseModel):
     parameters: list[Parameter]
     rules: list[Rule]
     note: str | None = None
+    reviews: list[RuleReviewRequest] = []  # every suggested rule, approved or not
+
+
+class ReviewSummaryResponse(BaseModel):
+    judged: int  # reviewed rules the judge called correct or incorrect
+    agreed: int  # of those, the ones the reviewer decided the same way
 
 
 class RulebookVersionResponse(BaseModel):

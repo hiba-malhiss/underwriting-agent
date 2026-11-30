@@ -81,11 +81,26 @@ export interface Proposal {
   judge_notes: string[]; // the judge's doubts about those lines // accept lines with no opposite rule, with the reason
 }
 
+// The reviewer's decision on one suggested rule, next to the judge's verdict
+export interface RuleReview {
+  rule: Rule;
+  judge_verdict: Verdict | null;
+  judge_reasoning: string | null;
+  approved: boolean;
+}
+
 export interface SaveVersionRequest {
   based_on_version: number | null;
   parameters: Parameter[];
   rules: Rule[];
   note?: string;
+  reviews: RuleReview[]; // every suggested rule, approved or not
+}
+
+// How often the judge agreed with the reviewers
+export interface ReviewSummary {
+  judged: number; // reviewed rules the judge called correct or incorrect
+  agreed: number; // of those, the ones the reviewer decided the same way
 }
 
 // ---- HTTP ----
@@ -103,15 +118,24 @@ export async function saveRuleVersion(body: SaveVersionRequest) {
   return (await http.post<RulebookVersion>("/rules/versions", body)).data;
 }
 
+export async function getReviewSummary() {
+  return (await http.get<ReviewSummary>("/rules/reviews/summary")).data;
+}
+
 // ---- TanStack Query ----
 
 export const currentRulebookKey = ["rules", "current"] as const;
+export const reviewSummaryKey = ["rules", "reviews", "summary"] as const;
 
 export function useCurrentRulebook() {
   return useQuery({
     queryKey: currentRulebookKey,
     queryFn: getCurrentRulebook,
   });
+}
+
+export function useReviewSummaryQuery() {
+  return useQuery({ queryKey: reviewSummaryKey, queryFn: getReviewSummary });
 }
 
 export function useProposeRules() {
@@ -124,6 +148,9 @@ export function useSaveRuleVersion() {
   return useMutation({
     mutationFn: saveRuleVersion,
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: currentRulebookKey }),
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: currentRulebookKey }),
+        queryClient.invalidateQueries({ queryKey: reviewSummaryKey }),
+      ]),
   });
 }

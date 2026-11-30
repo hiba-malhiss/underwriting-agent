@@ -11,8 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from app.core.errors import ConflictError
-from app.rules.domain.models import Rulebook
-from app.rules.persistence.tables import ParameterRow, RulebookVersionRow, RuleRow
+from app.rules.domain.models import Rule, Rulebook
+from app.rules.persistence.tables import (
+    ParameterRow,
+    RulebookVersionRow,
+    RuleReviewRow,
+    RuleRow,
+)
 
 
 @dataclass(frozen=True)
@@ -21,6 +26,23 @@ class RulebookVersion:
     approved_at: datetime  # UTC
     note: str | None
     rulebook: Rulebook
+
+
+@dataclass(frozen=True)
+class RuleReview:
+    """The reviewer's decision on one suggested rule, and the judge's verdict on it."""
+
+    rule: Rule
+    judge_verdict: str | None  # correct, incorrect, uncertain; None: not judged
+    judge_reasoning: str | None
+    approved: bool
+
+
+@dataclass(frozen=True)
+class ReviewCount:
+    judge_verdict: str | None
+    approved: bool
+    count: int
 
 
 class RulebookVersionConflictError(ConflictError):
@@ -33,14 +55,16 @@ class RulebookRepository:
         self._sessions = sessions
 
     async def save_new_version(
-        self, rulebook: Rulebook, note: str | None = None
+        self, rulebook: Rulebook, note: str | None = None, reviews: list[RuleReview] = ()
     ) -> RulebookVersion:
-        """Save the whole rulebook as the next version (1 if there's none yet)."""
+        """Save the whole rulebook as the next version (1 if there's none yet), with the
+        reviewer's decisions on the suggested rules, in one transaction."""
         try:
             async with self._sessions.begin() as session:
                 latest = await session.scalar(select(func.max(RulebookVersionRow.version)))
                 row = _to_row(rulebook, (latest or 0) + 1, note)
                 session.add(row)
+                session.add_all(_to_review_row(review, row.version) for review in reviews)
         except IntegrityError as error:  # the unique version: someone saved at the same moment
             raise RulebookVersionConflictError(
                 "Another version was saved at the same time; save again"
@@ -55,6 +79,18 @@ class RulebookRepository:
         async with self._sessions() as session:
             row = await session.scalar(query.limit(1))
         return _to_version(row) if row else None
+
+    async def count_reviews(self) -> list[ReviewCount]:
+        """How many suggested rules were approved / rejected, per judge verdict."""
+        query = select(RuleReviewRow.judge_verdict, RuleReviewRow.approved, func.count()).group_by(
+            RuleReviewRow.judge_verdict, RuleReviewRow.approved
+        )
+        async with self._sessions() as session:
+            rows = (await session.execute(query)).all()
+        return [
+            ReviewCount(judge_verdict=verdict, approved=approved, count=count)
+            for verdict, approved, count in rows
+        ]
 
     async def get_version(self, version: int) -> RulebookVersion | None:
         query = _with_children(select(RulebookVersionRow)).where(
@@ -103,6 +139,19 @@ def _to_row(rulebook: Rulebook, version: int, note: str | None) -> RulebookVersi
             )
             for r in rulebook.rules
         ],
+    )
+
+
+def _to_review_row(review: RuleReview, version: int) -> RuleReviewRow:
+    return RuleReviewRow(
+        rulebook_version=version,
+        document=review.rule.source.document,
+        rule_name=review.rule.name,
+        rule=review.rule.model_dump(mode="json", exclude_none=True),
+        judge_verdict=review.judge_verdict,
+        judge_reasoning=review.judge_reasoning,
+        approved=review.approved,
+        reviewed_at=datetime.now(UTC).replace(tzinfo=None),  # stored as UTC
     )
 
 

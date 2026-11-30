@@ -37,7 +37,7 @@ from app.rules.generation.requirements import (
     count_answered_requirements,
     validate_requirements,
 )
-from app.rules.persistence.repository import RulebookRepository, RulebookVersion
+from app.rules.persistence.repository import RulebookRepository, RulebookVersion, RuleReview
 
 
 class RulesChangedError(ConflictError):
@@ -130,10 +130,15 @@ class RulesService:
         return await self._repository.get_current()
 
     async def save_additions(
-        self, additions: Rulebook, based_on_version: int | None, note: str | None = None
+        self,
+        additions: Rulebook,
+        based_on_version: int | None,
+        note: str | None = None,
+        reviews: list[RuleReview] = (),
     ) -> RulebookVersion:
-        """Save version N+1 = the current rules + the approved additions. Refused (409) if a newer
-        version was saved since the proposal, and (400) if the result doesn't pass the checks."""
+        """Save version N+1 = the current rules + the approved additions, with the reviewer's
+        decision on every suggested rule. Refused (409) if a newer version was saved since the
+        proposal, and (400) if the result doesn't pass the checks."""
         current = await self._repository.get_current()
         if (current.version if current else None) != based_on_version:
             raise RulesChangedError(
@@ -145,7 +150,21 @@ class RulesService:
             rules=base.rules + additions.rules,
         )
         ensure_valid(combined)
-        return await self._repository.save_new_version(combined, note)
+        return await self._repository.save_new_version(combined, note, reviews)
+
+    async def review_summary(self) -> tuple[int, int]:
+        """How often the judge agreed with the reviewers: (the reviewed rules it called correct or
+        incorrect, how many of those the reviewer decided the same way: approved "correct",
+        rejected "incorrect"). Uncertain and unjudged rules don't count."""
+        judged = agreed = 0
+        for review_count in await self._repository.count_reviews():
+            if review_count.judge_verdict not in ("correct", "incorrect"):
+                continue
+            judged += review_count.count
+            reviewer_found_correct = review_count.approved
+            if reviewer_found_correct == (review_count.judge_verdict == "correct"):
+                agreed += review_count.count
+        return judged, agreed
 
 
 def _rulebook(current: RulebookVersion | None) -> Rulebook | None:

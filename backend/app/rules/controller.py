@@ -2,7 +2,9 @@
 
     GET  /rules/current     the current version (null before the first save)
     POST /rules/proposals   {"document": "<guideline file>"} → suggested additions (not saved)
-    POST /rules/versions    the approved additions → version N+1 = current rules + them
+    POST /rules/versions    the approved additions → version N+1 = current rules + them, with
+                            the reviewer's decision on every suggested rule
+    GET  /rules/reviews/summary  how often the judge agreed with the reviewers
 
 Only HTTP here; the steps are in service.py. Errors are raised, not caught: core/error_handlers.py
 answers them (400 with the problems, 409 if the rules changed since the proposal, 503 if a
@@ -20,6 +22,7 @@ from app.rules.domain.models import Rulebook
 from app.rules.schemas import (
     ProposalResponse,
     ProposeRequest,
+    ReviewSummaryResponse,
     RulebookVersionResponse,
     SaveVersionRequest,
 )
@@ -49,5 +52,12 @@ async def propose(body: ProposeRequest, service: Service) -> ProposalResponse:
 )
 async def save_version(body: SaveVersionRequest, service: Service) -> RulebookVersionResponse:
     additions = Rulebook(parameters=body.parameters, rules=body.rules)
-    version = await service.save_additions(additions, body.based_on_version, body.note)
+    reviews = [review.to_review() for review in body.reviews]
+    version = await service.save_additions(additions, body.based_on_version, body.note, reviews)
     return RulebookVersionResponse.from_version(version)
+
+
+@router.get("/reviews/summary", response_model=ReviewSummaryResponse)
+async def review_summary(service: Service) -> ReviewSummaryResponse:
+    judged, agreed = await service.review_summary()
+    return ReviewSummaryResponse(judged=judged, agreed=agreed)

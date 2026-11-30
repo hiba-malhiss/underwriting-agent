@@ -6,10 +6,11 @@ import {
   useDocumentsQuery,
   useUploadDocument,
 } from "@/api/documents";
-import type { Parameter, Rule } from "@/api/rules";
+import type { Parameter, Rule, RuleReview } from "@/api/rules";
 import {
   useCurrentRulebook,
   useProposeRules,
+  useReviewSummaryQuery,
   useSaveRuleVersion,
 } from "@/api/rules";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ export function RequirementsPage() {
   const current = useCurrentRulebook();
   const propose = useProposeRules();
   const save = useSaveRuleVersion();
+  const reviewSummary = useReviewSummaryQuery();
 
   const suggestRules = async (document: StoredDocument) => {
     try {
@@ -43,13 +45,18 @@ export function RequirementsPage() {
     }
   };
 
-  const saveApproved = async (rules: Rule[], parameters: Parameter[]) => {
+  const saveApproved = async (
+    rules: Rule[],
+    parameters: Parameter[],
+    reviews: RuleReview[],
+  ) => {
     if (!propose.data) return;
     try {
       const saved = await save.mutateAsync({
         based_on_version: propose.data.based_on_version,
         parameters,
         rules,
+        reviews,
         note: `From ${propose.data.document}`,
       });
       toast.success(`Saved as version ${saved.version}`);
@@ -67,6 +74,12 @@ export function RequirementsPage() {
           Underwriting guidelines. Uploading a file with the same name replaces
           the old version.
         </p>
+        {!!reviewSummary.data?.judged && (
+          <p className="text-sm text-muted-foreground">
+            The judge agreed with reviewers on {reviewSummary.data.agreed} of{" "}
+            {reviewSummary.data.judged} rules it called correct or incorrect.
+          </p>
+        )}
       </div>
       <DocumentUpload
         title="Upload guidelines"

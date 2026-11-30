@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from collections import Counter
 from datetime import UTC, datetime
 
 os.environ.setdefault("AZURE_STORAGE_ACCOUNT_URL", "https://example.blob.core.windows.net")
@@ -13,7 +14,7 @@ from app.main import app  # noqa: E402
 from app.rules.dependencies import get_rules_service  # noqa: E402
 from app.rules.domain.models import Rulebook  # noqa: E402
 from app.rules.domain.validation import RulebookInvalidError  # noqa: E402
-from app.rules.persistence.repository import RulebookVersion  # noqa: E402
+from app.rules.persistence.repository import ReviewCount, RulebookVersion  # noqa: E402
 from app.rules.service import RulesChangedError, RulesService  # noqa: E402
 from tests.rules.sample import sample_rulebook, source  # noqa: E402
 
@@ -35,15 +36,24 @@ class FakeRepository:
 
     def __init__(self, current: Rulebook | None):
         self.versions = [current] if current else []
+        self.reviews = []
 
     async def get_current(self):
         if not self.versions:
             return None
         return RulebookVersion(len(self.versions), datetime.now(UTC), None, self.versions[-1])
 
-    async def save_new_version(self, rulebook, note=None):
+    async def save_new_version(self, rulebook, note=None, reviews=()):
         self.versions.append(rulebook)
+        self.reviews += reviews
         return RulebookVersion(len(self.versions), datetime.now(UTC), note, rulebook)
+
+    async def count_reviews(self):
+        counts = Counter((review.judge_verdict, review.approved) for review in self.reviews)
+        return [
+            ReviewCount(judge_verdict=verdict, approved=approved, count=count)
+            for (verdict, approved), count in counts.items()
+        ]
 
 
 def service_with(current: Rulebook | None) -> tuple[RulesService, FakeRepository]:
@@ -121,3 +131,32 @@ def test_post_versions_answers_409_when_the_rules_changed(client):
     )
     assert response.status_code == 409
     assert "suggest again" in response.json()["detail"]
+
+
+def review(verdict: str | None, approved: bool, name: str) -> dict:
+    return {
+        "rule": {**NEW_RULE, "name": name},
+        "judge_verdict": verdict,
+        "judge_reasoning": "Because.",
+        "approved": approved,
+    }
+
+
+def test_the_reviewers_decisions_are_saved_and_compared_with_the_judge(client):
+    response = client.post(
+        "/rules/versions",
+        json={
+            "based_on_version": 1,
+            "parameters": [],
+            "rules": [NEW_RULE],
+            "reviews": [
+                review("correct", True, "very_high_bmi"),  # agrees
+                review("incorrect", False, "wrong_rule"),  # agrees
+                review("correct", False, "other_rule"),  # disagrees
+                review("uncertain", False, "unsure_rule"),  # doesn't count
+                review(None, True, "not_judged_rule"),  # doesn't count
+            ],
+        },
+    )
+    assert response.status_code == 201
+    assert client.get("/rules/reviews/summary").json() == {"judged": 3, "agreed": 2}

@@ -1,6 +1,12 @@
 import { useMemo, useState } from "react";
 import { SaveIcon } from "lucide-react";
-import type { Parameter, Proposal, Rule, SuggestedRule } from "@/api/rules";
+import type {
+  Parameter,
+  Proposal,
+  Rule,
+  RuleReview,
+  SuggestedRule,
+} from "@/api/rules";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -19,7 +25,12 @@ interface Props {
   proposal: Proposal;
   currentParameters: Parameter[]; // to describe rules that use existing parameters
   saving: boolean;
-  onSave: (rules: Rule[], parameters: Parameter[]) => Promise<unknown>;
+  // the approved rules, the parameters they use, and the decision on every suggested rule
+  onSave: (
+    rules: Rule[],
+    parameters: Parameter[],
+    reviews: RuleReview[],
+  ) => Promise<unknown>;
   onCancel: () => void;
 }
 
@@ -191,7 +202,9 @@ export function ProposalReview({
         <div className="flex gap-2">
           <Button
             disabled={saving || approvedRules.length === 0}
-            onClick={() => void onSave(approvedRules, neededParameters)}
+            onClick={() =>
+              void onSave(approvedRules, neededParameters, reviewsOf(proposal, approved))
+            }
           >
             <SaveIcon />
             {saving
@@ -209,4 +222,14 @@ export function ProposalReview({
 
 function looksRight({ problems, judge_verdict }: SuggestedRule) {
   return problems.length === 0 && judge_verdict?.verdict !== "incorrect";
+}
+
+// Saved with the version, to learn how often the judge agrees with the reviewers
+function reviewsOf(proposal: Proposal, approved: Set<string>): RuleReview[] {
+  return proposal.rules.map(({ rule, judge_verdict }) => ({
+    rule,
+    judge_verdict: judge_verdict?.verdict ?? null,
+    judge_reasoning: judge_verdict?.reasoning ?? null,
+    approved: approved.has(rule.name),
+  }));
 }

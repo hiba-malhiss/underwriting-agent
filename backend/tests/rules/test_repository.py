@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.infrastructure.database import create_sessions, create_tables
 from app.rules.domain.models import Rulebook
-from app.rules.persistence.repository import RulebookRepository
+from app.rules.persistence.repository import ReviewCount, RulebookRepository, RuleReview
 from tests.rules.sample import sample_rulebook
 
 
@@ -56,3 +56,24 @@ def test_each_save_is_a_new_version_and_old_ones_never_change(repository):
     assert run(repository.get_current()).rulebook == second
     assert run(repository.get_version(1)).rulebook == first
     assert run(repository.get_version(3)) is None
+
+
+# The reviewer's decisions are saved with the version, and counted per judge verdict
+def test_reviews_are_saved_with_the_version_and_counted(repository):
+    rule = sample_rulebook().rules[0]
+    reviews = [
+        RuleReview(rule=rule, judge_verdict="correct", judge_reasoning="Fine.", approved=True),
+        RuleReview(rule=rule, judge_verdict="correct", judge_reasoning="Fine.", approved=True),
+        RuleReview(rule=rule, judge_verdict="incorrect", judge_reasoning="No.", approved=True),
+        RuleReview(rule=rule, judge_verdict=None, judge_reasoning=None, approved=False),
+    ]
+    run(repository.save_new_version(sample_rulebook(), reviews=reviews))
+    counts = run(repository.count_reviews())
+    assert sorted(counts, key=repr) == sorted(
+        [
+            ReviewCount(judge_verdict="correct", approved=True, count=2),
+            ReviewCount(judge_verdict="incorrect", approved=True, count=1),
+            ReviewCount(judge_verdict=None, approved=False, count=1),
+        ],
+        key=repr,
+    )

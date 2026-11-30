@@ -106,7 +106,10 @@ Applicant docs ─► read (OCR) ─► LLM fills parameter values (with sources
     - **The judge (after the repairs):** an LLM reads each final rule as code writes it ("IF …
       THEN …"), next to its words and the other requirements, and the accept lines left without
       a rule; it gives its reasoning then a verdict (correct / incorrect / uncertain). It only
-      advises the reviewer: rules judged incorrect start unticked; it never changes anything
+      advises the reviewer: rules judged incorrect start unticked; it never changes anything.
+      On save, the reviewer's decision on every suggested rule is stored next to the
+      judge's verdict, and the page shows how often they agree (to decide, with data, whether
+      the judge may ever loop back into the repairs)
     - **Repair loop:** if a step has problems, they go back to the LLM with its own answer, to
       fix (at most 2 times); the answer with the fewest problems is kept. A repair that answers
       fewer requirements than an earlier answer is never kept. A plain loop, no

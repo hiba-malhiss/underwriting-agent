@@ -8,7 +8,7 @@ through models.py, which checks their shape.
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.infrastructure.database import Base
@@ -62,3 +62,20 @@ class RuleRow(Base):
     conditions: Mapped[dict | None] = mapped_column(JSON)
     outcome: Mapped[str] = mapped_column(String(30))
     source: Mapped[dict] = mapped_column(JSON)
+
+
+class RuleReviewRow(Base):
+    """What the reviewer decided about one suggested rule, next to the judge's verdict: to learn
+    how often the judge agrees with people. Rejected rules are kept too."""
+
+    __tablename__ = "rule_reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rulebook_version: Mapped[int]  # the version saved with this review
+    document: Mapped[str] = mapped_column(String(255))  # the guideline file it came from
+    rule_name: Mapped[str] = mapped_column(String(100))
+    rule: Mapped[dict] = mapped_column(JSON)  # the rule as suggested
+    judge_verdict: Mapped[str | None] = mapped_column(String(20))  # None: not judged
+    judge_reasoning: Mapped[str | None] = mapped_column(Text)
+    approved: Mapped[bool] = mapped_column(Boolean)
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime)  # UTC
