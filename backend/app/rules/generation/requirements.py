@@ -129,16 +129,23 @@ def build_and_validate_rules(
 ) -> tuple[Proposal, list[str]]:
     """Turn the LLM's answer into a Proposal for the reviewer, and list every problem to fix."""
     # 1. Build the rules: the LLM's own, and the opposite rules of the accept lines
-    normal_rules, normal_rule_problems = build_normal_rules(draft, requirements)
+    normal_rules, problems_by_rule, rules_without_requirement = build_normal_rules(
+        draft, requirements
+    )
     opposite_rules, accepted_without_rule, acceptance_problems = build_opposite_rules(
         draft, requirements
     )
     all_rules = Rulebook(
         parameters=normal_rules.parameters, rules=normal_rules.rules + opposite_rules
     )
+    for rule_name, wrong_outcome in validate_rule_outcomes(draft, requirements).items():
+        problems_by_rule.setdefault(rule_name, []).extend(wrong_outcome)
 
-    # 2. The usual checks: quotes, the rulebook's shape, duplicates of current rules
-    proposal = check_suggestions(all_rules, current, text, document_name, based_on_version)
+    # 2. The usual checks (quotes, the rulebook's shape, duplicates of current rules); each rule
+    # is created with all its problems, so the reviewer sees them too
+    proposal = check_suggestions(
+        all_rules, current, text, document_name, based_on_version, problems_by_rule
+    )
 
     # 3. Requirements the LLM didn't answer (not the accept lines it chose to leave without a
     # rule: those have a reason)
@@ -149,11 +156,11 @@ def build_and_validate_rules(
         requirement_without_rules=accepted_without_rule,
     )
 
-    # 4. Every problem, for the repair loop
+    # 4. Every problem, for the repair loop: those on the rules, and those with no rule to show
+    # them on
     problems = problems_to_fix(proposal)
-    problems += normal_rule_problems
+    problems += rules_without_requirement
     problems += acceptance_problems
-    problems += validate_rule_outcomes(draft, requirements)
     for requirement in unanswered:
         problems.append(f"{describe_requirement(requirement)}: no rule written for it")
     return proposal, problems
@@ -161,26 +168,31 @@ def build_and_validate_rules(
 
 def build_normal_rules(
     draft: DraftRulebook, requirements: list[CheckedRequirement]
-) -> tuple[Rulebook, list[str]]:
-    """The LLM's rules, each with its requirement's quote. A rule pointing to no requirement is
-    left out; a rule written for an accept line is kept. Both are reported."""
+) -> tuple[Rulebook, dict[str, list[str]], list[str]]:
+    """The LLM's rules, each with its requirement's quote. Returns the rules, the problems of
+    the rules kept (by rule name: a rule written for an accept line is kept but flagged), and
+    the problems of the rules left out (they point to no requirement)."""
     requirements_by_number = {requirement.number: requirement for requirement in requirements}
-    rules, problems = [], []
+    rules, problems_by_rule, rules_without_requirement = [], {}, []
     for draft_rule in draft.rules:
         requirement = requirements_by_number.get(draft_rule.requirement)
         if requirement is None:
-            problems.append(
+            rules_without_requirement.append(
                 f"rule {draft_rule.name}: there is no requirement {draft_rule.requirement}"
             )
             continue
         if requirement.outcome == "accept":
-            problems.append(
-                f"rule {draft_rule.name}: requirement {draft_rule.requirement} is an accept "
-                "line: answer it under acceptances (as the text says it), not as a rule"
+            problems_by_rule.setdefault(draft_rule.name, []).append(
+                f"requirement {draft_rule.requirement} is an accept line: answer it under "
+                "acceptances (as the text says it), not as a rule"
             )
         rule_logic = draft_rule.model_dump(exclude={"requirement"})
         rules.append(Rule.model_validate({**rule_logic, "source": requirement.source.model_dump()}))
-    return Rulebook(parameters=draft.parameters, rules=rules), problems
+    return (
+        Rulebook(parameters=draft.parameters, rules=rules),
+        problems_by_rule,
+        rules_without_requirement,
+    )
 
 
 def build_opposite_rules(
@@ -222,21 +234,21 @@ def build_opposite_rules(
 
 def validate_rule_outcomes(
     draft: DraftRulebook, requirements: list[CheckedRequirement]
-) -> list[str]:
-    """Rules whose outcome isn't the one their requirement states."""
+) -> dict[str, list[str]]:
+    """Rules whose outcome isn't the one their requirement states, by rule name."""
     requirements_by_number = {requirement.number: requirement for requirement in requirements}
-    problems = []
+    problems_by_rule = {}
     for draft_rule in draft.rules:
         requirement = requirements_by_number.get(draft_rule.requirement)
         if requirement is None or requirement.outcome == "accept":
             continue  # reported by build_normal_rules
         expected = RULE_OUTCOME[requirement.outcome]
         if draft_rule.outcome != expected:
-            problems.append(
-                f"rule {draft_rule.name}: its outcome is {draft_rule.outcome}, but requirement "
-                f"{requirement.number} says {requirement.outcome} (so the outcome is {expected})"
+            problems_by_rule.setdefault(draft_rule.name, []).append(
+                f"its outcome is {draft_rule.outcome}, but requirement {requirement.number} "
+                f"says {requirement.outcome} (so the outcome is {expected})"
             )
-    return problems
+    return problems_by_rule
 
 
 def find_unanswered_requirements(

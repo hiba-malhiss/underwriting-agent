@@ -62,9 +62,12 @@ def check_suggestions(
     text: DocumentText,
     document_name: str,
     based_on_version: int | None,
+    problems_by_rule: dict[str, list[str]] | None = None,
 ) -> Proposal:
-
+    """The suggestions checked against the current rulebook and the text. `problems_by_rule`:
+    problems the caller already found, by rule name, shown on those rules too."""
     current = current or Rulebook(parameters=[], rules=[])
+    problems_by_rule = problems_by_rule or {}
 
     # 1. Find new parameters (against the current rulebook) and new rules.
     params = check_parameters(suggested.parameters, current.parameters)
@@ -111,6 +114,7 @@ def check_suggestions(
                     quote_errors,
                     rule_errors.get(f"rule {r.name}", []),
                     validation_errors.get(f"rule {r.name}", []),
+                    problems_by_rule.get(r.name, []),
                 ),
             )
             for r, quote_errors in located_rules

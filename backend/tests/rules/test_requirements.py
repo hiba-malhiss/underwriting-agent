@@ -153,8 +153,10 @@ def test_a_rule_gets_its_requirements_quote_and_page():
     checked_requirements, _ = validate_requirements(
         requirements((BMI_40, "require_document")), TEXT, GUIDE, None
     )
-    rulebook, problems = build_normal_rules(draft(("high_bmi_report", 1)), checked_requirements)
-    assert problems == []
+    rulebook, problems_by_rule, rules_without_requirement = build_normal_rules(
+        draft(("high_bmi_report", 1)), checked_requirements
+    )
+    assert (problems_by_rule, rules_without_requirement) == ({}, [])
     assert rulebook.rules[0].source.quote == BMI_40
     assert (rulebook.rules[0].source.page, rulebook.rules[0].source.last_page) == (1, 2)
 
@@ -163,9 +165,11 @@ def test_a_rule_pointing_to_no_requirement_is_left_out_and_reported():
     checked_requirements, _ = validate_requirements(
         requirements((BMI_40, "require_document")), TEXT, GUIDE, None
     )
-    rulebook, problems = build_normal_rules(draft(("high_bmi_report", 7)), checked_requirements)
+    rulebook, _, rules_without_requirement = build_normal_rules(
+        draft(("high_bmi_report", 7)), checked_requirements
+    )
     assert rulebook.rules == []
-    assert problems == ["rule high_bmi_report: there is no requirement 7"]
+    assert rules_without_requirement == ["rule high_bmi_report: there is no requirement 7"]
 
 
 def test_a_rule_must_have_its_requirements_outcome():
@@ -173,12 +177,14 @@ def test_a_rule_must_have_its_requirements_outcome():
         requirements((BMI_40, "accept_with_terms")), TEXT, GUIDE, None
     )
     # Accept with terms is referred (no outcome for terms yet), so require_document is wrong
-    assert validate_rule_outcomes(draft(("high_bmi_report", 1)), checked_requirements) == [
-        "rule high_bmi_report: its outcome is require_document, but requirement 1 says "
-        "accept_with_terms (so the outcome is refer)"
-    ]
+    assert validate_rule_outcomes(draft(("high_bmi_report", 1)), checked_requirements) == {
+        "high_bmi_report": [
+            "its outcome is require_document, but requirement 1 says accept_with_terms "
+            "(so the outcome is refer)"
+        ]
+    }
     assert (
-        validate_rule_outcomes(draft(("high_bmi_report", 1, "refer")), checked_requirements) == []
+        validate_rule_outcomes(draft(("high_bmi_report", 1, "refer")), checked_requirements) == {}
     )
 
 
@@ -366,12 +372,16 @@ def test_a_plain_rule_for_an_accept_line_is_flagged():
     checked_requirements, _ = validate_requirements(
         requirements((BMI_40, "accept")), TEXT, GUIDE, None
     )
-    rulebook, problems = build_normal_rules(draft(("high_bmi_report", 1)), checked_requirements)
+    rulebook, problems_by_rule, _ = build_normal_rules(
+        draft(("high_bmi_report", 1)), checked_requirements
+    )
     assert len(rulebook.rules) == 1  # never deleted
-    assert problems == [
-        "rule high_bmi_report: requirement 1 is an accept line: answer it under acceptances "
-        "(as the text says it), not as a rule"
-    ]
+    assert problems_by_rule == {
+        "high_bmi_report": [
+            "requirement 1 is an accept line: answer it under acceptances (as the text says "
+            "it), not as a rule"
+        ]
+    }
 
 
 def test_an_acceptance_for_another_kind_of_requirement_is_flagged():
@@ -440,3 +450,32 @@ def test_moving_an_item_cant_hide_a_deleted_requirement():
     proposal = propose(model)
     assert "you removed items" in model.calls[DraftRulebook][2][-1].content
     assert [r.rule.name for r in proposal.rules] == ["high_bmi_report"]
+
+
+# ---- Every problem shown on its rule ----
+
+
+def test_problems_found_in_step_2_are_on_the_rule_and_sent_to_the_model():
+    checked_requirements, _ = validate_requirements(
+        requirements((BMI_40, "accept_with_terms")), TEXT, GUIDE, None
+    )
+    proposal, problems = build_and_validate_rules(
+        draft(("high_bmi_report", 1)), checked_requirements, None, TEXT, GUIDE, None
+    )
+    wrong_outcome = (
+        "its outcome is require_document, but requirement 1 says accept_with_terms "
+        "(so the outcome is refer)"
+    )
+    assert proposal.rules[0].problems == [wrong_outcome]  # for the reviewer
+    assert f"rule high_bmi_report: {wrong_outcome}" in problems  # and for the repair loop
+
+
+def test_a_problem_still_there_after_the_repairs_stays_on_the_rule():
+    # The model keeps writing a plain rule for an accept line: the problem reaches the reviewer
+    model = StepModel([requirements((BMI_40, "accept"))], [draft(("high_bmi_report", 1))])
+    proposal = propose(model)
+    assert len(model.calls[DraftRulebook]) == 3  # the first answer and 2 repairs
+    assert proposal.rules[0].problems == [
+        "requirement 1 is an accept line: answer it under acceptances (as the text says it), "
+        "not as a rule"
+    ]

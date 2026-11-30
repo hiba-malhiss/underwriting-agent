@@ -101,7 +101,8 @@ Applicant docs ─► read (OCR) ─► LLM fills parameter values (with sources
       of a current rule is skipped; each rule's outcome is its requirement's (`accept_with_terms`
       → `refer` for now), and `covered_by` names a real rule; and **coverage: every requirement
       that needs a rule has one** (an accept line: an opposite rule or a reason), so a missed
-      rule shows up as a problem, and the page lists any still missed
+      rule shows up as a problem, and the page lists any still missed. Every problem about
+      a rule is also shown on that rule, so the reviewer sees what the repairs couldn't fix
     - **Repair loop:** if a step has problems, they go back to the LLM with its own answer, to
       fix (at most 2 times); the answer with the fewest problems is kept. A repair that answers
       fewer requirements than an earlier answer is never kept. A plain loop, no
