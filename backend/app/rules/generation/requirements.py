@@ -1,18 +1,11 @@
 """Reading guidelines in 2 steps, so a missed rule shows up as a problem instead of silence.
 
-Step 1, requirements: the LLM lists every statement in the text that decides something about an
-applicant, each with its exact quote and the OUTCOME THE TEXT STATES (accept, accept with terms,
-refer, decline, a document). It only copies what the text says; CODE decides what needs a rule:
-nothing for "accept", nothing when a current rule already covers it (and that rule must exist).
-Code also checks every quote is really in the text.
+Step 1: the LLM lists every requirement in the text, with its exact quote and the outcome the
+text states. Code numbers them, checks each quote, and decides which need a rule.
 
-Step 2, rules: the LLM gets the requirements that need a rule, numbered, and writes the
-parameters and rules for them; each rule says which requirement it encodes. Code then:
-- gives each rule its requirement's (already checked) quote as its source, so step 2 can't
-  invent a quote;
-- checks each rule's outcome is the one its requirement states (a "refer" rule for a line that
-  says "Accept, standard terms" is a problem);
-- checks coverage: every requirement that needs a rule has at least one.
+Step 2: the LLM writes a rule for each requirement, or an acceptance for each "accept" line (code
+builds its opposite rule, acceptances.py). Code gives each rule its requirement's quote, checks
+each outcome, and checks that every requirement got an answer.
 
 Nothing is saved here. The rules then go through the usual checks (extraction.py).
 """
@@ -24,6 +17,7 @@ from pydantic import Field
 
 from app.infrastructure.document_reader import DocumentText
 from app.rules.domain.models import Outcome, Parameter, Rule, Rulebook, RuleLogic, Source, Strict
+from app.rules.generation.acceptances import DraftAcceptance, build_decline_conditions
 from app.rules.generation.extraction import (
     Proposal,
     check_suggestions,
@@ -31,14 +25,13 @@ from app.rules.generation.extraction import (
     problems_to_fix,
 )
 
-# What the text says happens to the applicant. accept: eligible on standard terms (needs no
-# rule); accept_with_terms: eligible with a waiting period, an exclusion or a loading
+# What the text says happens to the applicant. accept_with_terms: eligible with a waiting
+# period, an exclusion or a loading
 StatedOutcome = Literal["accept", "accept_with_terms", "refer", "decline", "require_document"]
 
-# The rule outcome each stated outcome needs (None: no rule). Accept with terms is referred for
-# now: the rules have no outcome for terms yet
-RULE_OUTCOME: dict[StatedOutcome, Outcome | None] = {
-    "accept": None,
+# The outcome a rule must have for each stated outcome. "accept" has no entry: its rule is the
+# opposite rule built by code. accept_with_terms is referred: rules have no outcome for terms yet
+RULE_OUTCOME: dict[StatedOutcome, Outcome] = {
     "accept_with_terms": "refer",
     "refer": "refer",
     "decline": "decline",
@@ -46,10 +39,12 @@ RULE_OUTCOME: dict[StatedOutcome, Outcome | None] = {
 }
 
 
-# ---- Step 1: what the LLM answers, and what code makes of it ----
+# ---- Step 1: requirements ----
 
 
 class Requirement(Strict):
+    """One requirement as the LLM writes it."""
+
     quote: str = Field(min_length=1)
     summary: str  # the requirement in one full sentence, readable without the text
     outcome: StatedOutcome
@@ -61,8 +56,10 @@ class RequirementList(Strict):
 
 
 @dataclass(frozen=True)
-class FoundRequirement:
-    number: int  # 1, 2, 3…: how step 2 and the reviewer refer to it
+class CheckedRequirement:
+    """A requirement after code checked it: numbered, its quote located, its problems listed."""
+
+    number: int
     summary: str
     outcome: StatedOutcome
     covered_by: str | None
@@ -71,110 +68,203 @@ class FoundRequirement:
 
     @property
     def needs_rule(self) -> bool:
-        return RULE_OUTCOME[self.outcome] is not None and self.covered_by is None
+        """No current rule covers it, so step 2 must answer it."""
+        return self.covered_by is None
 
 
-def check_requirements(
+def validate_requirements(
     answer: RequirementList, text: DocumentText, document_name: str, current: Rulebook | None
-) -> tuple[list[FoundRequirement], list[str]]:
-    """Number the requirements, check each quote is in the text and each covered_by names a
-    current rule. Returns them and their problems."""
-    current_rules = {rule.name for rule in current.rules} if current else set()
-    found = []
+) -> tuple[list[CheckedRequirement], list[str]]:
+    """Number the requirements, locate each quote in the text, and check each covered_by names a
+    current rule. Returns the checked requirements and every problem."""
+    current_rule_names = {rule.name for rule in current.rules} if current else set()
+    checked_requirements = []
     for number, requirement in enumerate(answer.requirements, start=1):
         source, problems = locate_quote(requirement.quote, text, document_name)
-        if requirement.covered_by is not None and requirement.covered_by not in current_rules:
-            problems.append(f"covered_by: there is no current rule '{requirement.covered_by}'")
-        found.append(
-            FoundRequirement(
-                number,
-                requirement.summary,
-                requirement.outcome,
-                requirement.covered_by,
-                source,
-                problems,
+        covered_by = requirement.covered_by
+        if covered_by is not None and covered_by not in current_rule_names:
+            problems.append(f"covered_by: there is no current rule '{covered_by}'")
+        checked_requirements.append(
+            CheckedRequirement(
+                number=number,
+                summary=requirement.summary,
+                outcome=requirement.outcome,
+                covered_by=covered_by,
+                source=source,
+                problems=problems,
             )
         )
-    problems = [f"requirement {r.number}: {problem}" for r in found for problem in r.problems]
-    return found, problems
+
+    all_problems = []
+    for requirement in checked_requirements:
+        for problem in requirement.problems:
+            all_problems.append(f"requirement {requirement.number}: {problem}")
+    return checked_requirements, all_problems
 
 
-# ---- Step 2: the rules for the requirements that need one ----
+# ---- Step 2: rules ----
 
 
 class DraftRule(RuleLogic):
-    requirement: int  # the number of the requirement this rule encodes
+    """One rule as the LLM writes it, with the requirement it encodes."""
+
+    requirement: int
 
 
 class DraftRulebook(Strict):
-    parameters: list[Parameter]  # first, like AUI: the rules below may only use known ones
-    rules: list[DraftRule]
+    """The LLM's whole step 2 answer."""
+
+    parameters: list[Parameter]  # first: the rules may only use known parameters
+    rules: list[DraftRule]  # for every requirement except "accept"
+    acceptances: list[DraftAcceptance]  # for every "accept" requirement
 
 
-def check_rules(
+def build_and_validate_rules(
     draft: DraftRulebook,
-    requirements: list[FoundRequirement],
+    requirements: list[CheckedRequirement],
     current: Rulebook | None,
     text: DocumentText,
     document_name: str,
     based_on_version: int | None,
 ) -> tuple[Proposal, list[str]]:
-    """The drafts as a Proposal (with the usual checks, extraction.py), and every problem:
-    the proposal's, rules pointing to no requirement or with another outcome than their
-    requirement's, and requirements no rule covers."""
-    suggested, wrong_numbers = rules_from_drafts(draft, requirements)
-    proposal = check_suggestions(suggested, current, text, document_name, based_on_version)
-    missed = missed_requirements(draft, requirements)
-    proposal = replace(proposal, missed=[describe(r) for r in missed])
+    """Turn the LLM's answer into a Proposal for the reviewer, and list every problem to fix."""
+    # 1. Build the rules: the LLM's own, and the opposite rules of the accept lines
+    normal_rules, normal_rule_problems = build_normal_rules(draft, requirements)
+    opposite_rules, accepted_without_rule, acceptance_problems = build_opposite_rules(
+        draft, requirements
+    )
+    all_rules = Rulebook(
+        parameters=normal_rules.parameters, rules=normal_rules.rules + opposite_rules
+    )
 
-    problems = problems_to_fix(proposal) + wrong_numbers + wrong_outcomes(draft, requirements)
-    problems += [f"{describe(r)}: no rule written for it" for r in missed]
+    # 2. The usual checks: quotes, the rulebook's shape, duplicates of current rules
+    proposal = check_suggestions(all_rules, current, text, document_name, based_on_version)
+
+    # 3. Requirements the LLM didn't answer (not the accept lines it chose to leave without a
+    # rule: those have a reason)
+    unanswered = find_unanswered_requirements(draft, requirements)
+    proposal = replace(
+        proposal,
+        not_handled=[describe_requirement(requirement) for requirement in unanswered],
+        requirement_without_rules=accepted_without_rule,
+    )
+
+    # 4. Every problem, for the repair loop
+    problems = problems_to_fix(proposal)
+    problems += normal_rule_problems
+    problems += acceptance_problems
+    problems += validate_rule_outcomes(draft, requirements)
+    for requirement in unanswered:
+        problems.append(f"{describe_requirement(requirement)}: no rule written for it")
     return proposal, problems
 
 
-def rules_from_drafts(
-    draft: DraftRulebook, requirements: list[FoundRequirement]
+def build_normal_rules(
+    draft: DraftRulebook, requirements: list[CheckedRequirement]
 ) -> tuple[Rulebook, list[str]]:
-    """The drafts as rules, each with its requirement's source. A rule pointing to a requirement
-    that doesn't exist has no source to show, so it's left out and reported."""
-    by_number = {r.number: r for r in requirements}
+    """The LLM's rules, each with its requirement's quote. A rule pointing to no requirement is
+    left out; a rule written for an accept line is kept. Both are reported."""
+    requirements_by_number = {requirement.number: requirement for requirement in requirements}
     rules, problems = [], []
-    for rule in draft.rules:
-        requirement = by_number.get(rule.requirement)
+    for draft_rule in draft.rules:
+        requirement = requirements_by_number.get(draft_rule.requirement)
         if requirement is None:
-            problems.append(f"rule {rule.name}: there is no requirement {rule.requirement}")
+            problems.append(
+                f"rule {draft_rule.name}: there is no requirement {draft_rule.requirement}"
+            )
             continue
-        logic = rule.model_dump(exclude={"requirement"})
-        rules.append(Rule.model_validate({**logic, "source": requirement.source.model_dump()}))
+        if requirement.outcome == "accept":
+            problems.append(
+                f"rule {draft_rule.name}: requirement {draft_rule.requirement} is an accept "
+                "line: answer it under acceptances (as the text says it), not as a rule"
+            )
+        rule_logic = draft_rule.model_dump(exclude={"requirement"})
+        rules.append(Rule.model_validate({**rule_logic, "source": requirement.source.model_dump()}))
     return Rulebook(parameters=draft.parameters, rules=rules), problems
 
 
-def wrong_outcomes(draft: DraftRulebook, requirements: list[FoundRequirement]) -> list[str]:
-    """Rules whose outcome isn't the one their requirement states."""
-    by_number = {r.number: r for r in requirements}
-    problems = []
-    for rule in draft.rules:
-        requirement = by_number.get(rule.requirement)
-        if requirement is None:
-            continue  # already reported by rules_from_drafts
-        expected = RULE_OUTCOME[requirement.outcome]
-        if rule.outcome != expected:
+def build_opposite_rules(
+    draft: DraftRulebook, requirements: list[CheckedRequirement]
+) -> tuple[list[Rule], list[str], list[str]]:
+    """The decline rules code builds from the acceptances. Returns those rules, the accept lines
+    the LLM chose to leave without a rule (with its reason), and the problems."""
+    requirements_by_number = {requirement.number: requirement for requirement in requirements}
+    rules, accepted_without_rule, problems = [], [], []
+    for acceptance in draft.acceptances:
+        requirement = requirements_by_number.get(acceptance.requirement)
+        if requirement is None or requirement.outcome != "accept":
+            what = "no requirement" if requirement is None else "not an accept requirement"
             problems.append(
-                f"rule {rule.name}: its outcome is {rule.outcome}, but requirement "
+                f"acceptance for requirement {acceptance.requirement}: there is {what} "
+                f"{acceptance.requirement}; acceptances are only for accept requirements"
+            )
+            continue
+
+        opposite_rule = acceptance.opposite_rule
+        if opposite_rule is None:
+            accepted_without_rule.append(
+                f"{describe_requirement(requirement)} (no rule: {acceptance.no_rule_reason})"
+            )
+            continue
+
+        rules.append(
+            Rule(
+                name=opposite_rule.name,
+                description=opposite_rule.description,
+                rule_type="automatic",
+                conditions=build_decline_conditions(opposite_rule),
+                outcome="decline",
+                source=requirement.source,
+            )
+        )
+    return rules, accepted_without_rule, problems
+
+
+def validate_rule_outcomes(
+    draft: DraftRulebook, requirements: list[CheckedRequirement]
+) -> list[str]:
+    """Rules whose outcome isn't the one their requirement states."""
+    requirements_by_number = {requirement.number: requirement for requirement in requirements}
+    problems = []
+    for draft_rule in draft.rules:
+        requirement = requirements_by_number.get(draft_rule.requirement)
+        if requirement is None or requirement.outcome == "accept":
+            continue  # reported by build_normal_rules
+        expected = RULE_OUTCOME[requirement.outcome]
+        if draft_rule.outcome != expected:
+            problems.append(
+                f"rule {draft_rule.name}: its outcome is {draft_rule.outcome}, but requirement "
                 f"{requirement.number} says {requirement.outcome} (so the outcome is {expected})"
             )
     return problems
 
 
-def missed_requirements(
-    draft: DraftRulebook, requirements: list[FoundRequirement]
-) -> list[FoundRequirement]:
-    """Coverage: the requirements that need a rule but have none."""
-    covered = {rule.requirement for rule in draft.rules}
-    return [r for r in requirements if r.needs_rule and r.number not in covered]
+def find_unanswered_requirements(
+    draft: DraftRulebook, requirements: list[CheckedRequirement]
+) -> list[CheckedRequirement]:
+    """Requirements that need a rule but got no answer: an accept line needs an acceptance (with
+    or without a rule), any other line needs a rule."""
+    with_rule = {draft_rule.requirement for draft_rule in draft.rules}
+    with_acceptance = {acceptance.requirement for acceptance in draft.acceptances}
+    unanswered = []
+    for requirement in requirements:
+        if not requirement.needs_rule:
+            continue
+        answers = with_acceptance if requirement.outcome == "accept" else with_rule
+        if requirement.number not in answers:
+            unanswered.append(requirement)
+    return unanswered
 
 
-def describe(requirement: FoundRequirement) -> str:
-    """ "requirement 3 (page 2): Applicants aged 65 or over are not eligible." """
+def count_answered_requirements(draft: DraftRulebook) -> int:
+    """How many requirements the answer has a rule or an acceptance for. A repair must never
+    lower it (counting items would let a repair hide a deletion by moving another item)."""
+    with_rule = {draft_rule.requirement for draft_rule in draft.rules}
+    with_acceptance = {acceptance.requirement for acceptance in draft.acceptances}
+    return len(with_rule | with_acceptance)
+
+
+def describe_requirement(requirement: CheckedRequirement) -> str:
+    """The requirement's number, page and summary, as the reviewer and the LLM read it."""
     page = f" (page {requirement.source.page})" if requirement.source.page else ""
     return f"requirement {requirement.number}{page}: {requirement.summary}"

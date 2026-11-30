@@ -85,20 +85,26 @@ Applicant docs ─► read (OCR) ─► LLM fills parameter values (with sources
       exact quote, a one-sentence summary, the **outcome the text states** (`accept`,
       `accept_with_terms`, `refer`, `decline`, `require_document`) and `covered_by` (a current
       rule that already does it). The LLM only copies what the text says; **code decides** what
-      needs a rule (not `accept`, not covered)
+      needs a rule (everything not covered)
     - **Step 2, the rules:** the numbered requirements that need a rule → the parameters (written
       first, reusing the snapshot's names: `age`, not `applicant_age`) and the rules; each rule
       says which requirement it encodes, and code gives it that requirement's checked quote as
       its source (so step 2 can't invent a quote). Parameters sit in step 2, not step 1, so a
       rule that needs a new parameter can still add it during a repair
+    - **An accept line becomes its opposite rule:** "accepted IF A" → "IF NOT A THEN decline".
+      The LLM writes it as the text says it (who it's about, when they're accepted) and **code
+      builds the opposite** (`opposite_of`), so the logic can't slip. When declining the others
+      would be wrong (they're accepted too, or other lines give them their own outcome), the LLM
+      says "no opposite rule" with a reason, and the page lists it
     - **Code checks after each step:** each quote is really in the text (ignoring line breaks and
       spaces, so quotes across pages still match) and its page; the rulebook checks; a duplicate
       of a current rule is skipped; each rule's outcome is its requirement's (`accept_with_terms`
       → `refer` for now), and `covered_by` names a real rule; and **coverage: every requirement
-      that needs a rule has one** (so a missed rule shows up as a problem, and the page lists
-      any still missed)
+      that needs a rule has one** (an accept line: an opposite rule or a reason), so a missed
+      rule shows up as a problem, and the page lists any still missed
     - **Repair loop:** if a step has problems, they go back to the LLM with its own answer, to
-      fix (at most 2 times); the answer with the fewest problems is kept. A plain loop, no
+      fix (at most 2 times); the answer with the fewest problems is kept. A repair that answers
+      fewer requirements than an earlier answer is never kept. A plain loop, no
       LangGraph (the flow is a straight line)
   - **C. API:** `POST /rules/proposals` (a guideline file → suggested additions; not stored) and
     `POST /rules/versions` (the approved additions → version N+1 = **all the current rules + the

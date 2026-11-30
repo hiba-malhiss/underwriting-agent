@@ -60,9 +60,10 @@ export interface Proposal {
   document: string;
   parameters: { parameter: Parameter; problems: string[] }[];
   rules: { rule: Rule; problems: string[] }[];
-  skipped: string[];
+  already_exist: string[]; // left out: the current rulebook already has them
   repair_rounds: number; // how many times the model was asked to fix its answer
-  missed: string[]; // requirements in the document that no rule was written for
+  not_handled: string[]; // requirements in the document that no rule was written for
+  requirement_without_rules: string[]; // accept lines with no opposite rule, with the reason
 }
 
 export interface SaveVersionRequest {

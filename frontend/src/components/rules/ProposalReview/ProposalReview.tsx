@@ -115,18 +115,31 @@ export function ProposalReview({
               </ul>
             )}
 
-            {proposal.missed.length > 0 && (
+            {proposal.not_handled.length > 0 && (
               <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
                 <p className="font-medium">
                   The guidelines require these, but no rule was written for them
-                  ({proposal.missed.length})
+                  ({proposal.not_handled.length})
                 </p>
                 <ul className="mt-1 list-disc pl-5">
-                  {proposal.missed.map((item) => (
+                  {proposal.not_handled.map((item) => (
                     <li key={item}>{item}</li>
                   ))}
                 </ul>
               </div>
+            )}
+
+            {proposal.requirement_without_rules.length > 0 && (
+              <details className="text-sm text-muted-foreground">
+                <summary className="cursor-pointer">
+                  Accepted, no rule needed ({proposal.requirement_without_rules.length})
+                </summary>
+                <ul className="mt-1 list-disc pl-5">
+                  {proposal.requirement_without_rules.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </details>
             )}
 
             {neededParameters.length > 0 && (
@@ -138,13 +151,13 @@ export function ProposalReview({
               </div>
             )}
 
-            {proposal.skipped.length > 0 && (
+            {proposal.already_exist.length > 0 && (
               <details className="text-sm text-muted-foreground">
                 <summary className="cursor-pointer">
-                  Already in the rules ({proposal.skipped.length})
+                  Already in the rules ({proposal.already_exist.length})
                 </summary>
                 <ul className="mt-1 list-disc pl-5">
-                  {proposal.skipped.map((item) => (
+                  {proposal.already_exist.map((item) => (
                     <li key={item}>{item}</li>
                   ))}
                 </ul>

@@ -9,10 +9,12 @@ from app.rules.generation.prompts import build_requirements_prompt, build_rules_
 from app.rules.generation.requirements import (
     DraftRulebook,
     RequirementList,
-    check_requirements,
-    missed_requirements,
-    rules_from_drafts,
-    wrong_outcomes,
+    build_and_validate_rules,
+    build_normal_rules,
+    build_opposite_rules,
+    find_unanswered_requirements,
+    validate_requirements,
+    validate_rule_outcomes,
 )
 from app.rules.persistence.repository import RulebookVersion
 from app.rules.service import RulesService
@@ -41,13 +43,44 @@ def requirements(*items: tuple) -> RequirementList:
     )
 
 
-def draft(*rules: tuple, parameters=(BMI,)) -> DraftRulebook:
+AGE = {"name": "age", "kind": "application", "value_type": "number", "description": "Age"}
+
+
+def acceptance(number: int, accepted_when: dict | None, about: dict | None = None) -> dict:
+    """An accept line as the text says it; accepted_when None: no opposite."""
+    if accepted_when is None:
+        return {
+            "requirement": number,
+            "opposite_rule": None,
+            "no_rule_reason": "the others are fine too",
+        }
+    return {
+        "requirement": number,
+        "opposite_rule": {
+            "name": f"not_accepted_{number}",
+            "description": "Declined when not accepted",
+            "about": about,
+            "accepted_when": accepted_when,
+        },
+        "no_rule_reason": "",
+    }
+
+
+def condition(parameter: str, operator: str, value) -> dict:
+    return {
+        "match": "all",
+        "items": [{"parameter": parameter, "operator": operator, "value": value}],
+    }
+
+
+def draft(*rules: tuple, parameters=(BMI,), acceptances=()) -> DraftRulebook:
     """(name, requirement number[, outcome]) → the step 2 answer (outcome require_document by
     default). Each rule tests BMI greater than 39 + its requirement's number, so rules for
     different requirements aren't duplicates."""
     return DraftRulebook.model_validate(
         {
             "parameters": list(parameters),
+            "acceptances": list(acceptances),
             "rules": [
                 {
                     "requirement": number,
@@ -73,23 +106,29 @@ def draft(*rules: tuple, parameters=(BMI,)) -> DraftRulebook:
 
 
 def test_requirements_are_numbered_and_their_quotes_checked():
-    found, problems = check_requirements(
+    checked_requirements, problems = validate_requirements(
         requirements((BMI_40, "require_document"), ("Made up sentence.", "require_document")),
         TEXT,
         GUIDE,
         None,
     )
-    assert [r.number for r in found] == [1, 2]
-    assert (found[0].source.page, found[0].source.last_page, found[0].problems) == (1, 2, [])
-    assert found[1].problems == ["quote not found in the document (made up or paraphrased?)"]
+    assert [r.number for r in checked_requirements] == [1, 2]
+    assert (
+        checked_requirements[0].source.page,
+        checked_requirements[0].source.last_page,
+        checked_requirements[0].problems,
+    ) == (1, 2, [])
+    assert checked_requirements[1].problems == [
+        "quote not found in the document (made up or paraphrased?)"
+    ]
     assert problems == ["requirement 2: quote not found in the document (made up or paraphrased?)"]
 
 
 def test_code_decides_which_requirements_need_a_rule():
-    found, problems = check_requirements(
+    checked_requirements, problems = validate_requirements(
         requirements(
             (BMI_40, "require_document"),
-            (HEART, "accept"),  # fine as it is: no rule
+            (HEART, "accept"),  # its opposite is a rule too
             (OVER_65, "decline", "max_age"),  # a current rule already does it
         ),
         TEXT,
@@ -97,11 +136,11 @@ def test_code_decides_which_requirements_need_a_rule():
         sample_rulebook(),
     )
     assert problems == []
-    assert [r.needs_rule for r in found] == [True, False, False]
+    assert [r.needs_rule for r in checked_requirements] == [True, True, False]
 
 
 def test_covered_by_must_name_a_current_rule():
-    found, problems = check_requirements(
+    checked_requirements, problems = validate_requirements(
         requirements((OVER_65, "decline", "made_up_rule")), TEXT, GUIDE, sample_rulebook()
     )
     assert problems == ["requirement 1: covered_by: there is no current rule 'made_up_rule'"]
@@ -111,39 +150,51 @@ def test_covered_by_must_name_a_current_rule():
 
 
 def test_a_rule_gets_its_requirements_quote_and_page():
-    found, _ = check_requirements(requirements((BMI_40, "require_document")), TEXT, GUIDE, None)
-    rulebook, problems = rules_from_drafts(draft(("high_bmi_report", 1)), found)
+    checked_requirements, _ = validate_requirements(
+        requirements((BMI_40, "require_document")), TEXT, GUIDE, None
+    )
+    rulebook, problems = build_normal_rules(draft(("high_bmi_report", 1)), checked_requirements)
     assert problems == []
     assert rulebook.rules[0].source.quote == BMI_40
     assert (rulebook.rules[0].source.page, rulebook.rules[0].source.last_page) == (1, 2)
 
 
 def test_a_rule_pointing_to_no_requirement_is_left_out_and_reported():
-    found, _ = check_requirements(requirements((BMI_40, "require_document")), TEXT, GUIDE, None)
-    rulebook, problems = rules_from_drafts(draft(("high_bmi_report", 7)), found)
+    checked_requirements, _ = validate_requirements(
+        requirements((BMI_40, "require_document")), TEXT, GUIDE, None
+    )
+    rulebook, problems = build_normal_rules(draft(("high_bmi_report", 7)), checked_requirements)
     assert rulebook.rules == []
     assert problems == ["rule high_bmi_report: there is no requirement 7"]
 
 
 def test_a_rule_must_have_its_requirements_outcome():
-    found, _ = check_requirements(requirements((BMI_40, "accept_with_terms")), TEXT, GUIDE, None)
+    checked_requirements, _ = validate_requirements(
+        requirements((BMI_40, "accept_with_terms")), TEXT, GUIDE, None
+    )
     # Accept with terms is referred (no outcome for terms yet), so require_document is wrong
-    assert wrong_outcomes(draft(("high_bmi_report", 1)), found) == [
+    assert validate_rule_outcomes(draft(("high_bmi_report", 1)), checked_requirements) == [
         "rule high_bmi_report: its outcome is require_document, but requirement 1 says "
         "accept_with_terms (so the outcome is refer)"
     ]
-    assert wrong_outcomes(draft(("high_bmi_report", 1, "refer")), found) == []
+    assert (
+        validate_rule_outcomes(draft(("high_bmi_report", 1, "refer")), checked_requirements) == []
+    )
 
 
 def test_coverage_finds_requirements_with_no_rule():
-    found, _ = check_requirements(
+    checked_requirements, _ = validate_requirements(
         requirements((BMI_40, "require_document"), (OVER_65, "decline"), (HEART, "accept")),
         TEXT,
         GUIDE,
         None,
     )
-    missed = missed_requirements(draft(("high_bmi_report", 1)), found)
-    assert [r.number for r in missed] == [2]  # 3 needs no rule
+    not_handled = find_unanswered_requirements(draft(("high_bmi_report", 1)), checked_requirements)
+    assert [r.number for r in not_handled] == [2, 3]  # an accept line needs an acceptance
+    with_acceptance = draft(("high_bmi_report", 1), acceptances=[acceptance(3, None)])
+    assert [
+        r.number for r in find_unanswered_requirements(with_acceptance, checked_requirements)
+    ] == [2]
 
 
 def test_the_prompts_have_the_snapshot_the_text_and_the_numbered_requirements():
@@ -152,8 +203,10 @@ def test_the_prompts_have_the_snapshot_the_text_and_the_numbered_requirements():
     assert "- max_age: IF age greater_than 65 THEN decline" in first
     assert "[page 2]\nmedical report." in first
 
-    found, _ = check_requirements(requirements((BMI_40, "require_document")), TEXT, GUIDE, None)
-    second = build_rules_prompt(found, sample_rulebook())
+    checked_requirements, _ = validate_requirements(
+        requirements((BMI_40, "require_document")), TEXT, GUIDE, None
+    )
+    second = build_rules_prompt(checked_requirements, sample_rulebook())
     assert (
         f'1. (page 1, outcome: require_document) Summary of: {BMI_40}\n   Text: "{BMI_40}"'
         in second
@@ -187,7 +240,7 @@ class StepModel:
 
     def __init__(self, step_1: list, step_2: list):
         self.answers = {RequirementList: step_1, DraftRulebook: step_2}
-        self.calls = {RequirementList: [], DraftRulebook: []}
+        self.calls = {output: [] for output in self.answers}
 
     async def structured(self, system, messages, output):
         self.calls[output].append(list(messages))
@@ -202,7 +255,7 @@ def propose(model: StepModel, current: Rulebook | None = None):
 
 def test_both_steps_give_a_proposal():
     model = StepModel(
-        [requirements((BMI_40, "require_document"), (HEART, "accept"))],
+        [requirements((BMI_40, "require_document"), (OVER_65, "decline", "max_age"))],
         [draft(("high_bmi_report", 1))],
     )
     proposal = propose(model, sample_rulebook())
@@ -210,13 +263,13 @@ def test_both_steps_give_a_proposal():
     assert proposal.based_on_version == 3
     assert [r.rule.name for r in proposal.rules] == ["high_bmi_report"]
     assert proposal.rules[0].problems == []
-    assert (proposal.missed, proposal.repair_rounds) == ([], 0)
-    # Step 2 only got the requirement that needs a rule
+    assert (proposal.not_handled, proposal.repair_rounds) == ([], 0)
+    # Step 2 only got the requirement that needs a rule (not the one a current rule covers)
     assert "1. (page 1, outcome: require_document)" in model.calls[DraftRulebook][0][0].content
-    assert HEART not in model.calls[DraftRulebook][0][0].content
+    assert OVER_65 not in model.calls[DraftRulebook][0][0].content
 
 
-def test_a_missed_requirement_goes_back_to_the_model():
+def test_a_not_handled_requirement_goes_back_to_the_model():
     model = StepModel(
         [requirements((BMI_40, "require_document"), (OVER_65, "decline"))],
         [draft(("high_bmi_report", 1)), draft(("high_bmi_report", 1), ("too_old", 2, "decline"))],
@@ -226,16 +279,16 @@ def test_a_missed_requirement_goes_back_to_the_model():
     repair = model.calls[DraftRulebook][1][-1].content
     assert f"- requirement 2 (page 1): Summary of: {OVER_65}: no rule written for it" in repair
     assert [r.rule.name for r in proposal.rules] == ["high_bmi_report", "too_old"]
-    assert (proposal.missed, proposal.repair_rounds) == ([], 1)
+    assert (proposal.not_handled, proposal.repair_rounds) == ([], 1)
 
 
-def test_a_requirement_still_missed_after_the_repairs_is_shown_to_the_reviewer():
+def test_a_requirement_still_not_handled_after_the_repairs_is_shown_to_the_reviewer():
     model = StepModel(
         [requirements((BMI_40, "require_document"), (OVER_65, "decline"))],
         [draft(("high_bmi_report", 1))],
     )
     proposal = propose(model)
-    assert proposal.missed == [f"requirement 2 (page 1): Summary of: {OVER_65}"]
+    assert proposal.not_handled == [f"requirement 2 (page 1): Summary of: {OVER_65}"]
 
 
 def test_no_new_requirements_means_no_second_call():
@@ -243,3 +296,147 @@ def test_no_new_requirements_means_no_second_call():
     proposal = propose(model, sample_rulebook())
     assert model.calls[DraftRulebook] == []
     assert proposal.rules == []
+
+
+# ---- Accept lines: their opposite rule, built by code ----
+
+
+def test_an_accept_line_becomes_a_decline_rule_built_by_code():
+    model = StepModel(
+        [requirements((OVER_65, "accept"))],  # read as "must be 18 to 64"
+        [
+            draft(
+                parameters=[AGE],
+                acceptances=[acceptance(1, condition("age", "between", [18, 64]))],
+            )
+        ],
+    )
+    proposal = propose(model)
+
+    [suggested] = proposal.rules
+    assert suggested.problems == []
+    assert suggested.rule.outcome == "decline"
+    assert suggested.rule.source.quote == OVER_65  # the requirement's checked quote
+    assert suggested.rule.conditions.model_dump() == {
+        "match": "any",
+        "items": [
+            {"parameter": "age", "operator": "less_than", "value": 18},
+            {"parameter": "age", "operator": "greater_than", "value": 64},
+        ],
+    }
+
+
+def test_who_the_accept_line_is_about_is_kept_as_it_is():
+    model = StepModel(
+        [requirements((HEART, "accept"))],
+        [
+            draft(
+                parameters=[],
+                acceptances=[
+                    acceptance(
+                        1,
+                        condition("smoker", "equals", False),
+                        about=condition("conditions", "contains", "heart_disease"),
+                    )
+                ],
+            )
+        ],
+    )
+    [suggested] = propose(model, sample_rulebook()).rules
+    assert suggested.problems == []
+    assert suggested.rule.conditions.model_dump() == {
+        "match": "all",
+        "items": [
+            condition("conditions", "contains", "heart_disease"),
+            condition("smoker", "not_equals", False) | {"match": "any"},
+        ],
+    }
+
+
+def test_an_accept_line_with_no_opposite_rule_is_listed_for_the_reviewer():
+    model = StepModel([requirements((HEART, "accept"))], [draft(acceptances=[acceptance(1, None)])])
+    proposal = propose(model, sample_rulebook())
+    assert (proposal.rules, proposal.not_handled, proposal.repair_rounds) == ([], [], 0)
+    assert proposal.requirement_without_rules == [
+        f"requirement 1 (page 2): Summary of: {HEART} (no rule: the others are fine too)"
+    ]
+
+
+def test_a_plain_rule_for_an_accept_line_is_flagged():
+    checked_requirements, _ = validate_requirements(
+        requirements((BMI_40, "accept")), TEXT, GUIDE, None
+    )
+    rulebook, problems = build_normal_rules(draft(("high_bmi_report", 1)), checked_requirements)
+    assert len(rulebook.rules) == 1  # never deleted
+    assert problems == [
+        "rule high_bmi_report: requirement 1 is an accept line: answer it under acceptances "
+        "(as the text says it), not as a rule"
+    ]
+
+
+def test_an_acceptance_for_another_kind_of_requirement_is_flagged():
+    checked_requirements, _ = validate_requirements(
+        requirements((BMI_40, "refer")), TEXT, GUIDE, None
+    )
+    rules, _, problems = build_opposite_rules(
+        draft(acceptances=[acceptance(1, condition("bmi", "less_than", 40))]), checked_requirements
+    )
+    assert rules == []
+    assert problems == [
+        "acceptance for requirement 1: there is not an accept requirement 1; acceptances are "
+        "only for accept requirements"
+    ]
+
+
+def test_an_age_opposite_next_to_a_document_rule_for_60_to_64_is_fine():
+    checked_requirements, _ = validate_requirements(
+        requirements((OVER_65, "accept"), (BMI_40, "require_document")), TEXT, GUIDE, None
+    )
+    ecg = {
+        "requirement": 2,
+        "name": "ecg_60_to_64",
+        "description": "60 to 64 need an ECG",
+        "rule_type": "automatic",
+        "conditions": {
+            "match": "all",
+            "items": [
+                {"parameter": "age", "operator": "between", "value": [60, 64]},
+                {"parameter": "ecg_provided", "operator": "equals", "value": False},
+            ],
+        },
+        "outcome": "require_document",
+    }
+    answer = DraftRulebook.model_validate(
+        {
+            "parameters": [
+                AGE,
+                {
+                    "name": "ecg_provided",
+                    "kind": "document",
+                    "value_type": "boolean",
+                    "description": "An ECG was provided",
+                },
+            ],
+            "rules": [ecg],
+            "acceptances": [acceptance(1, condition("age", "between", [18, 64]))],
+        }
+    )
+    proposal, problems = build_and_validate_rules(
+        answer, checked_requirements, None, TEXT, GUIDE, None
+    )
+    assert problems == []
+    assert len(proposal.rules) == 2
+
+
+def test_moving_an_item_cant_hide_a_deleted_requirement():
+    # The repair answers requirement 2 twice (a rule and an acceptance) but drops requirement 1:
+    # more items, fewer requirements answered, so it's not kept
+    first = draft(("high_bmi_report", 1), acceptances=[acceptance(2, None)])
+    worse = draft(("old_rule", 2, "decline"), acceptances=[acceptance(2, None)])
+    model = StepModel(
+        [requirements((BMI_40, "require_document"), (HEART, "accept"), (OVER_65, "decline"))],
+        [first, worse],
+    )
+    proposal = propose(model)
+    assert "you removed items" in model.calls[DraftRulebook][2][-1].content
+    assert [r.rule.name for r in proposal.rules] == ["high_bmi_report"]

@@ -30,9 +30,10 @@ class ProposalResponse(BaseModel):
     document: str
     parameters: list[SuggestedParameterResponse]
     rules: list[SuggestedRuleResponse]
-    skipped: list[str]
+    already_exist: list[str]  # suggestions left out: the current rulebook already has them
     repair_rounds: int
-    missed: list[str]  # requirements in the document that no rule was written for
+    not_handled: list[str]  # requirements in the document that no rule was written for
+    requirement_without_rules: list[str]  # accept lines with no opposite rule, with the reason
 
     @classmethod
     def from_proposal(cls, proposal: Proposal) -> Self:
@@ -44,9 +45,10 @@ class ProposalResponse(BaseModel):
                 for s in proposal.parameters
             ],
             rules=[SuggestedRuleResponse(rule=s.rule, problems=s.problems) for s in proposal.rules],
-            skipped=proposal.skipped,
+            already_exist=proposal.already_exist,
             repair_rounds=proposal.repair_rounds,
-            missed=proposal.missed,
+            not_handled=proposal.not_handled,
+            requirement_without_rules=proposal.requirement_without_rules,
         )
 
 

@@ -71,7 +71,7 @@ def test_a_quote_not_in_the_document_is_flagged():
 def test_an_existing_parameter_is_skipped_and_can_be_used():
     current = sample_rulebook()  # already has bmi (number)
     proposal = check(suggestion([BMI], [BMI_RULE]), current)
-    assert proposal.skipped == ["parameter bmi (already in the rulebook)"]
+    assert proposal.already_exist == ["parameter bmi (already in the rulebook)"]
     assert proposal.parameters == []
     assert proposal.rules[0].problems == []  # high_bmi_report uses the existing bmi
 
@@ -97,7 +97,7 @@ def test_the_same_rule_under_another_name_is_skipped():
         },
     )
     proposal = check(suggestion([], [renamed]), sample_rulebook())
-    assert proposal.skipped == ["rule too_old (same as current rule max_age)"]
+    assert proposal.already_exist == ["rule too_old (same as current rule max_age)"]
     assert proposal.rules == []
 
 
@@ -123,7 +123,7 @@ def test_condition_order_and_single_item_groups_do_not_matter():
         "source": source("A BMI above 40 requires a medical report."),
     }
     proposal = check(suggestion([], [reordered]), sample_rulebook())
-    assert proposal.skipped == ["rule diabetes_again (same as current rule diabetes_review)"]
+    assert proposal.already_exist == ["rule diabetes_again (same as current rule diabetes_review)"]
 
 
 # A rule the LLM suggests twice is kept once
@@ -135,7 +135,7 @@ def test_a_rule_suggested_twice_is_kept_once():
     rules = [max_age_rule("over_70", conditions), max_age_rule("older_than_70", conditions)]
     proposal = check(suggestion([], rules), sample_rulebook())
     assert [r.rule.name for r in proposal.rules] == ["over_70"]
-    assert proposal.skipped == ["rule older_than_70 (same as suggested rule over_70)"]
+    assert proposal.already_exist == ["rule older_than_70 (same as suggested rule over_70)"]
 
 
 # Same name, different meaning: kept and flagged, not silently dropped
@@ -145,7 +145,7 @@ def test_a_reused_name_with_a_different_meaning_is_flagged_not_dropped():
         {"match": "all", "items": [{"parameter": "age", "operator": "greater_than", "value": 70}]},
     )
     proposal = check(suggestion([], [different]), sample_rulebook())
-    assert proposal.skipped == []
+    assert proposal.already_exist == []
     assert proposal.rules[0].problems == [
         "the name 'max_age' is already used by a different rule; rename it"
     ]
@@ -218,4 +218,4 @@ def test_judgment_rules_with_the_same_quote_but_other_conditions_are_both_kept()
     rules = [heart_judgment("first", 50), heart_judgment("second", 60)]
     proposal = check(suggestion([], rules), sample_rulebook())
     assert [r.rule.name for r in proposal.rules] == ["first", "second"]
-    assert proposal.skipped == []
+    assert proposal.already_exist == []

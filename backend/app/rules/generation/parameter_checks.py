@@ -4,7 +4,7 @@ guidelines.
 
 For each suggested parameter:
 - not in the rulebook yet: kept (it's new).
-- in the rulebook with the same definition: skipped.
+- in the rulebook with the same definition: left out (already_exist).
 - in the rulebook with the same kind and type but new allowed values: kept as an update (a list
   of plans, conditions or documents grows), flagged for review.
 - in the rulebook with a different definition: kept and flagged as a name conflict.
@@ -22,7 +22,7 @@ NEW_ALLOWED_VALUES = "new allowed values"
 @dataclass
 class ParameterCheck:
     parameters: list[Parameter] = field(default_factory=list)  # to add or update
-    skipped: list[str] = field(default_factory=list)
+    already_exist: list[str] = field(default_factory=list)
     errors: dict[str, list[str]] = field(default_factory=dict)  # "parameter x" → problems
 
     def flag(self, name: str, problem: str) -> None:
@@ -38,7 +38,7 @@ def check_parameters(suggested: list[Parameter], current: list[Parameter]) -> Pa
         if existing is None:
             check.parameters.append(parameter)
         elif same_definition(existing, parameter):
-            check.skipped.append(f"parameter {parameter.name} (already in the rulebook)")
+            check.already_exist.append(f"parameter {parameter.name} (already in the rulebook)")
         elif same_shape(existing, parameter):
             _new_values(existing, parameter, check)
         else:
@@ -55,7 +55,7 @@ def _new_values(existing: Parameter, parameter: Parameter, check: ParameterCheck
     known = existing.allowed_values or []
     extra = [v for v in parameter.allowed_values or [] if v not in known]
     if not extra:
-        check.skipped.append(f"parameter {parameter.name} (already in the rulebook)")
+        check.already_exist.append(f"parameter {parameter.name} (already in the rulebook)")
         return
     check.parameters.append(existing.model_copy(update={"allowed_values": known + extra}))
     check.flag(parameter.name, f"{NEW_ALLOWED_VALUES}: {', '.join(extra)}")

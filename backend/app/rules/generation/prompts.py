@@ -7,6 +7,9 @@ wording can be read and changed in one place.
 - خطوتين: أولاً REQUIREMENTS_PROMPT بيطلع كل متطلب من المستند مع اقتباس حرفي والنتيجة
   المكتوبة بالنص (accept, refer, decline…)، والكود بيقرر إذا بدّه rule،
   وبعدين RULES_PROMPT بيكتب الـ parameters والـ rules لكل متطلب.
+- متطلب "accept" بينكتب كـ acceptance: الـ LLM بيكتب مين بيُقبل متل ما النص بيقول،
+  والكود بيعمل القاعدة المعاكسة (decline للباقي). إذا الباقي كمان مقبول أو في متطلب تاني
+  بيقرر عنه، opposite_rule = null مع السبب.
 - كل Rule بتقول أي متطلب بتغطي، والكود بياخد الاقتباس من المتطلب.
 - أسماء الـ Parameters تكون lower_snake_case.
 - أنواع البيانات المسموحة: number, boolean, enum, list, text, date.
@@ -20,7 +23,7 @@ import json
 from app.infrastructure.document_reader import DocumentText
 from app.rules.domain.models import Rulebook
 from app.rules.domain.validation import OPERATORS_BY_VALUE_TYPE
-from app.rules.generation.requirements import FoundRequirement
+from app.rules.generation.requirements import CheckedRequirement
 from app.rules.generation.snapshot import snapshot
 
 _SNAPSHOT_FORMAT = """a snapshot of the CURRENT rulebook (one line per parameter:
@@ -28,8 +31,7 @@ name (kind, type: allowed values, unit): description; one line per rule:
 IF conditions THEN outcome)"""
 
 _EXCEPTIONS_ONLY = """RULES DESCRIBE EXCEPTIONS ONLY. An applicant whom no rule catches is
-accepted on standard terms. A statement that something is fine ("accepted on standard terms",
-"smokers are eligible", "BMI 18.5 to 35.0: standard terms") needs NO rule."""
+accepted on standard terms."""
 
 # ---- Step 1: requirements ----
 
@@ -58,11 +60,12 @@ For each requirement:
 - summary: one sentence that states the requirement in full, with its numbers, plan names and
   documents, so it can be understood without the text.
 - outcome: what the TEXT says happens to the applicant, nothing else:
-  "accept": eligible on standard terms ("Accept, standard terms", "smokers are eligible");
+  "accept": who or what is accepted on standard terms, including a condition an applicant must
+  meet to be eligible;
   "accept_with_terms": eligible with a waiting period, an exclusion or a premium loading;
   "refer": an underwriter reviews or decides ("refer to medical underwriter", "at the
   underwriter's discretion");
-  "decline": not eligible ("not eligible", "must be 18 to 64" for those outside it);
+  "decline": the text says who is NOT eligible;
   "require_document": a document must be provided.
 - covered_by: the name of the current rule (from the snapshot) that already does exactly this,
   or null."""
@@ -85,15 +88,26 @@ into rules.
 
 You get the REQUIREMENTS (number, page, summary and the guidelines' exact words) and
 {_SNAPSHOT_FORMAT}. Write the parameters and rules the requirements need: EVERY requirement gets
-at least one rule, and each rule's "requirement" is the number of the requirement it encodes.
+at least one rule (an accept requirement: an acceptance, below), and each rule's "requirement"
+is the number of the requirement it encodes.
 A rule's outcome is its requirement's outcome, except "accept_with_terms", which becomes "refer"
 (the rules have no outcome for terms yet; the description says what the terms are).
 Write only what the requirement states, with its exact thresholds. Never repeat a rule that is
 already in the current rulebook.
 
 {_EXCEPTIONS_ONLY}
-- An eligibility condition becomes its OPPOSITE: "the principal must be 18 to 64" becomes
-  IF age less_than 18 OR age greater_than 64 THEN decline.
+
+ACCEPT REQUIREMENTS go in "acceptances", not in "rules": one acceptance per accept requirement,
+with its "requirement" number. Code turns it into the OPPOSITE rule (the others are declined),
+so write it AS THE TEXT SAYS IT, never flipped yourself:
+- opposite_rule.about: who the line is about, or null when it's about every applicant. It names
+  the group only (a condition they have, a plan, a relationship); it never repeats
+  accepted_when.
+- opposite_rule.accepted_when: when they're accepted, as the text states it.
+- opposite_rule.name and opposite_rule.description: the DECLINE rule code builds (the
+  applicants it declines). no_rule_reason: "".
+Set "opposite_rule" to null, with a short "no_rule_reason", when declining the others would be
+wrong: the others are also accepted, or other requirements give them their own outcome.
 
 Parameters are facts about an applicant that the rules test (age, BMI, smoker, conditions…).
 Write them first. The CURRENT rulebook's parameters are the registry:
@@ -110,6 +124,8 @@ Write them first. The CURRENT rulebook's parameters are the registry:
   allowed_values), text, date (e.g. date_of_birth).
 - Age and BMI are read as numbers (kind "application" for age, "medical" for bmi), not
   calculated.
+- Prefer the numbers the text gives over a yes/no that hides a threshold: a fact that the text
+  defines by a limit is a number, and the rule tests the limit.
 
 Rules read "IF conditions THEN outcome".
 - EVERY rule has conditions: they say WHEN it applies. A rule without conditions would apply to
@@ -137,7 +153,7 @@ Rules read "IF conditions THEN outcome".
 description: one short plain-English sentence."""
 
 
-def build_rules_prompt(requirements: list[FoundRequirement], current: Rulebook | None) -> str:
+def build_rules_prompt(requirements: list[CheckedRequirement], current: Rulebook | None) -> str:
     listed = "\n".join(
         f"{r.number}. (page {r.source.page or '?'}, outcome: {r.outcome}) {r.summary}\n"
         f'   Text: "{r.source.quote}"'
@@ -160,7 +176,11 @@ exactly as it was. NEVER remove a requirement or a rule: if you can't fix one, k
 it is, and a person (the underwriter) will check it.
 - "quote not found": copy ONE continuous passage word for word from the guidelines text. If you
   can't find it, keep the item as it is.
-- "no rule written for it": add the rule(s) for that requirement.
+- "no rule written for it": add the rule(s) for that requirement (for an accept requirement:
+  its acceptance).
+- "is an accept line": move it to acceptances, written as the text says it.
+- "acceptances are only for accept requirements": point it to the right requirement, or write
+  a rule instead.
 - "there is no requirement N": set the rule's requirement to the right number.
 - "its outcome is …, but requirement N says …": use the outcome given, or point the rule to the
   right requirement.

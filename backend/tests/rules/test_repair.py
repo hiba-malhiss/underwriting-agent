@@ -94,6 +94,6 @@ def test_new_allowed_values_are_a_note_for_the_reviewer_not_a_problem_to_fix():
         document="guidelines.pdf",
         parameters=[SuggestedParameter(plan, ["new allowed values: gold", "not used by any rule"])],
         rules=[],
-        skipped=[],
+        already_exist=[],
     )
     assert problems_to_fix(proposal) == ["parameter plan: not used by any rule"]

@@ -1,9 +1,9 @@
 """Rules service: the business steps for the rulebook (like a Spring @Service).
 
 - propose_from_guideline: a guideline file → read it → step 1: the LLM lists what it requires
-  → step 2: the LLM writes the parameters and rules for it → checks (requirements.py,
-  extraction.py), each step with the repair loop (repair.py) → a Proposal. Nothing is saved: a
-  human approves first.
+  → step 2: the LLM writes the parameters and rules for it (an accept line's rule is its
+  opposite rule, built by code: acceptances.py) → checks (requirements.py, extraction.py), each
+  step with the repair loop (repair.py) → a Proposal. Nothing is saved: a human approves first.
 - save_additions: the additions a human approved → version N+1 = all current rules + them.
   Nothing is removed or changed, and it's refused if the rules changed since the proposal.
 
@@ -28,11 +28,12 @@ from app.rules.generation.prompts import (
 )
 from app.rules.generation.repair import ask_with_repairs
 from app.rules.generation.requirements import (
+    CheckedRequirement,
     DraftRulebook,
-    FoundRequirement,
     RequirementList,
-    check_requirements,
-    check_rules,
+    build_and_validate_rules,
+    count_answered_requirements,
+    validate_requirements,
 )
 from app.rules.persistence.repository import RulebookRepository, RulebookVersion
 
@@ -73,7 +74,7 @@ class RulesService:
 
     async def _extract_requirements(
         self, document_name: str, text: DocumentText, current: RulebookVersion | None
-    ) -> tuple[list[FoundRequirement], int]:
+    ) -> tuple[list[CheckedRequirement], int]:
         """Every requirement in the text, each quote checked (and fixed by the model if needed)."""
         prompt = build_requirements_prompt(document_name, text, _rulebook(current))
         return await ask_with_repairs(
@@ -81,7 +82,7 @@ class RulesService:
             REQUIREMENTS_PROMPT,
             prompt,
             RequirementList,
-            check=lambda answer: check_requirements(
+            check=lambda answer: validate_requirements(
                 answer, text, document_name, _rulebook(current)
             ),
             count=lambda answer: len(answer.requirements),
@@ -89,7 +90,7 @@ class RulesService:
 
     async def _generate_rules(
         self,
-        requirements: list[FoundRequirement],
+        requirements: list[CheckedRequirement],
         document_name: str,
         text: DocumentText,
         current: RulebookVersion | None,
@@ -100,10 +101,12 @@ class RulesService:
         version = current.version if current else None
 
         def check(draft: DraftRulebook):
-            return check_rules(draft, to_add, _rulebook(current), text, document_name, version)
+            return build_and_validate_rules(
+                draft, to_add, _rulebook(current), text, document_name, version
+            )
 
         if not to_add:  # nothing new in the document: no need to ask
-            proposal, _ = check(DraftRulebook(parameters=[], rules=[]))
+            proposal, _ = check(DraftRulebook(parameters=[], rules=[], acceptances=[]))
             return proposal, 0
 
         prompt = build_rules_prompt(to_add, _rulebook(current))
@@ -113,7 +116,7 @@ class RulesService:
             prompt,
             DraftRulebook,
             check,
-            count=lambda draft: len(draft.rules),
+            count=count_answered_requirements,
         )
 
     async def get_current(self) -> RulebookVersion | None:

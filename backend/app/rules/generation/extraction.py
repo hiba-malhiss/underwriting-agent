@@ -49,9 +49,11 @@ class Proposal:
     document: str
     parameters: list[SuggestedParameter]
     rules: list[SuggestedRule]
-    skipped: list[str]
+    already_exist: list[str]  # left out: the current rulebook already has them
     repair_rounds: int = 0  # how many times the model was asked to fix its answer
-    missed: list[str] = field(default_factory=list)  # requirements no rule was written for
+    not_handled: list[str] = field(default_factory=list)  # requirements no rule was written for
+    # accept lines with no opposite rule, with the LLM's reason
+    requirement_without_rules: list[str] = field(default_factory=list)
 
 
 def check_suggestions(
@@ -67,7 +69,7 @@ def check_suggestions(
     # 1. Find new parameters (against the current rulebook) and new rules.
     params = check_parameters(suggested.parameters, current.parameters)
 
-    rules, skipped_rules, rule_errors = check_rules(
+    rules, existing_rules, rule_errors = check_rules(
         suggested.rules,
         current.rules,
     )
@@ -113,7 +115,7 @@ def check_suggestions(
             )
             for r, quote_errors in located_rules
         ],
-        skipped=params.skipped + skipped_rules,
+        already_exist=params.already_exist + existing_rules,
     )
 
 
@@ -128,7 +130,7 @@ def check_rules(
     existing_names = {r.name for r in current}
 
     new_rules = []
-    skipped = []
+    already_exist = []
     errors = {}
 
     for rule in suggested:
@@ -136,7 +138,7 @@ def check_rules(
 
         # Same conditions and outcome -> duplicate.
         if key in seen:
-            skipped.append(f"rule {rule.name} (same as {seen[key]})")
+            already_exist.append(f"rule {rule.name} (same as {seen[key]})")
             continue
 
         seen[key] = f"suggested rule {rule.name}"
@@ -149,7 +151,7 @@ def check_rules(
 
         new_rules.append(rule)
 
-    return new_rules, skipped, errors
+    return new_rules, already_exist, errors
 
 
 def rule_key(rule: Rule) -> tuple:
