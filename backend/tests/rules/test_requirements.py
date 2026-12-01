@@ -422,7 +422,7 @@ def test_an_age_opposite_next_to_a_document_rule_for_60_to_64_is_fine():
             "match": "all",
             "items": [
                 {"parameter": "age", "operator": "between", "value": [60, 64]},
-                {"parameter": "ecg_provided", "operator": "equals", "value": False},
+                {"parameter": "documents_provided", "operator": "not_contains", "value": "ecg"},
             ],
         },
         "outcome": "require_document",
@@ -432,10 +432,11 @@ def test_an_age_opposite_next_to_a_document_rule_for_60_to_64_is_fine():
             "parameters": [
                 AGE,
                 {
-                    "name": "ecg_provided",
+                    "name": "documents_provided",
                     "kind": "document",
-                    "value_type": "boolean",
-                    "description": "An ECG was provided",
+                    "value_type": "list",
+                    "description": "The documents the applicant provided",
+                    "allowed_values": ["ecg"],
                 },
             ],
             "rules": [ecg],

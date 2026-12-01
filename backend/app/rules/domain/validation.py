@@ -67,6 +67,10 @@ def find_problems(rulebook: Rulebook) -> list[Problem]:
         if parameter.name in parameters:
             problems.append(Problem(where, "is defined twice"))
         parameters[parameter.name] = parameter
+        # One way to say which documents were provided: a list of document types (code fills it
+        # from the types the user gives each file), never a yes/no per document
+        if parameter.kind == "document" and parameter.value_type != "list":
+            problems.append(Problem(where, "document parameters must be a list of document types"))
         needs_values = parameter.value_type in ("enum", "list")
         if needs_values and not parameter.allowed_values:
             problems.append(
@@ -162,6 +166,21 @@ def _value_shape_problem(condition: Condition, label: str) -> str | None:
     if operator in LIST_VALUE_OPERATORS:
         return None if isinstance(value, list) and value else f"{label} needs a list of values"
     return f"{label} needs a single value, not a list" if isinstance(value, list) else None
+
+
+def value_problem(parameter: Parameter, value) -> str | None:
+    """The problem with an applicant's value for this parameter, or None when it fits: a list for
+    a list parameter, one value otherwise, of the parameter's type (and allowed, for enum and
+    list). Dates are read as text (YYYY-MM-DD)."""
+    label = f"'{parameter.name}'"
+    is_list = isinstance(value, list)
+    if parameter.value_type == "list" and not is_list:
+        return f"{label} needs a list"
+    if parameter.value_type != "list" and is_list:
+        return f"{label} needs a single value, not a list"
+    if parameter.value_type == "date":
+        return None if isinstance(value, str) else f"{label} needs a date"
+    return _value_type_problem(parameter, value if is_list else [value], label)
 
 
 def _value_type_problem(parameter: Parameter, values: list, label: str) -> str | None:

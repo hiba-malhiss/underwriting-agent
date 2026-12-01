@@ -127,7 +127,8 @@ Write them first. The CURRENT rulebook's parameters are the registry:
 - kind: "application" (from the application form: plan applied for, relationship, residency…),
   "medical" (from medical reports and declarations: height, weight, conditions, HbA1c…),
   "document" (which documents the applicant provided: a list of document types, e.g.
-  documents_provided with allowed_values ["medical_report", "ecg", …]).
+  documents_provided with allowed_values ["medical_report", "ecg", …]). There is ONE document
+  parameter, a list; never a yes/no parameter per document.
 - value_type: number, boolean, enum (exactly one of allowed_values), list (any number of
   allowed_values), text, date (e.g. date_of_birth).
 - Age and BMI are read as numbers (kind "application" for age, "medical" for bmi), not

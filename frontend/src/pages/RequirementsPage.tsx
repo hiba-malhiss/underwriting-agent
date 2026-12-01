@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { DocumentList } from "@/components/documents/DocumentList/DocumentList";
 import { DocumentUpload } from "@/components/documents/DocumentUpload/DocumentUpload";
 import { CurrentRules } from "@/components/rules/CurrentRules/CurrentRules";
+import { DocumentRules } from "@/components/rules/DocumentRules/DocumentRules";
 import { ProposalReview } from "@/components/rules/ProposalReview/ProposalReview";
 import { REQUIREMENT_FILE_TYPES } from "@/config";
 
@@ -95,17 +96,20 @@ export function RequirementsPage() {
         deleting={remove.isPending ? remove.variables : null}
         onDelete={remove.mutateAsync}
         renderActions={(document) => (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={propose.isPending}
-            onClick={() => void suggestRules(document)}
-          >
-            <SparklesIcon />
-            {propose.isPending && propose.variables === document.name
-              ? "Reading… (1–2 minutes)"
-              : "Suggest rules"}
-          </Button>
+          <div className="flex gap-2">
+            <DocumentRules document={document} current={current.data} />
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={propose.isPending}
+              onClick={() => void suggestRules(document)}
+            >
+              <SparklesIcon />
+              {propose.isPending && propose.variables === document.name
+                ? "Reading… (1–2 minutes)"
+                : "Suggest rules"}
+            </Button>
+          </div>
         )}
       />
       {propose.data && (

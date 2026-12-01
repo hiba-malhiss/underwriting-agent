@@ -3,8 +3,13 @@
 import pytest
 from pydantic import ValidationError
 
-from app.rules.domain.models import Rulebook
-from app.rules.domain.validation import RulebookInvalidError, ensure_valid, find_problems
+from app.rules.domain.models import Parameter, Rulebook
+from app.rules.domain.validation import (
+    RulebookInvalidError,
+    ensure_valid,
+    find_problems,
+    value_problem,
+)
 from tests.rules.sample import sample_rulebook
 
 
@@ -155,3 +160,40 @@ def test_allowed_values_must_be_snake_case_codes():
     assert ("parameter conditions", "allowed values must be lower_snake_case: Type 2 diabetes") in {
         (p.where, p.message) for p in problems
     }
+
+
+# ---- An applicant's value for a parameter ----
+
+
+def test_an_applicants_value_must_fit_its_parameter():
+    def parameter(value_type: str, allowed=None) -> Parameter:
+        return Parameter(
+            name="fact",
+            kind="medical",
+            value_type=value_type,
+            description="A fact",
+            allowed_values=allowed,
+        )
+
+    assert value_problem(parameter("number"), 37.5) is None
+    assert value_problem(parameter("number"), "37.5") == "'fact' needs a number"
+    assert value_problem(parameter("number"), True) == "'fact' needs a number"
+    assert value_problem(parameter("boolean"), False) is None
+    assert (
+        value_problem(parameter("enum", ["a", "b"]), "c") == "'fact': c not in the allowed values"
+    )
+    assert value_problem(parameter("list", ["a", "b"]), ["a"]) is None
+    assert value_problem(parameter("list", ["a", "b"]), "a") == "'fact' needs a list"
+    assert value_problem(parameter("text"), ["a"]) == "'fact' needs a single value, not a list"
+    assert value_problem(parameter("date"), "2026-01-31") is None
+
+
+def test_a_yes_no_document_parameter_is_a_problem():
+    yes_no = {
+        "name": "ecg_provided",
+        "kind": "document",
+        "value_type": "boolean",
+        "description": "An ECG was provided",
+    }
+    problems = find_problems(Rulebook.model_validate({"parameters": [yes_no], "rules": []}))
+    assert [p.message for p in problems] == ["document parameters must be a list of document types"]
