@@ -2,7 +2,7 @@
 parameter exists, the value fits it, and the quote is really in the text (which gives its page).
 Nothing is dropped: a value with problems is kept with them, and merging leaves it unused."""
 
-from app.checks.domain.values import ValidatedValue, ValueSource
+from app.applicants.domain.values import ValidatedValue, ValueSource
 from app.infrastructure.document_reader import DocumentText
 from app.rules.domain.models import Parameter, Scalar, Strict
 from app.rules.domain.validation import value_problem

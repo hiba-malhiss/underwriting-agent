@@ -1,7 +1,7 @@
 """The applicant's values in plain code: document types and document parameters from the types
 given to each file, the parameters the LLM looks for, and merging the documents' values."""
 
-from app.checks.domain.values import (
+from app.applicants.domain.values import (
     ValidatedValue,
     ValueSource,
     get_document_types,

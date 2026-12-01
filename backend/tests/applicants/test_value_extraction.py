@@ -1,10 +1,10 @@
 """Finding the applicant's values in one document: the prompt the LLM gets, and the validation
 of its answer by code (the LLM is replaced by a fixed answer)."""
 
-from app.checks.generation.extraction import ExtractionResult, validate_extracted_values
-from app.checks.generation.prompts import build_extraction_prompt
+from app.applicants.generation.extraction import ExtractionResult, validate_extracted_values
+from app.applicants.generation.prompts import build_extraction_prompt
 from app.infrastructure.document_reader import DocumentText, PageSpan
-from tests.checks.test_applicant_values import BMI, PLAN
+from tests.applicants.test_applicant_values import BMI, PLAN
 
 PAGE_1 = "Medical report. Body mass index: 37.2.\n"
 PAGE_2 = "Plan applied for: family."
