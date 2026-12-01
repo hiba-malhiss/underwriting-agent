@@ -10,8 +10,8 @@ import {
 } from "@/components/ui/table";
 import { KIND_LABELS, VALUE_TYPE_LABELS } from "../ruleText";
 
-// Parameters as a table: what the fact is (and its name in the rules), where its value comes
-// from, its type, and the values it can take
+// Parameters as a table: the name used in the rules (and what the fact is), where its value
+// comes from, its type, and the values it can take
 export function ParameterTable({ parameters }: { parameters: Parameter[] }) {
   return (
     <div className="rounded-lg border">
@@ -28,8 +28,8 @@ export function ParameterTable({ parameters }: { parameters: Parameter[] }) {
           {parameters.map((parameter) => (
             <TableRow key={parameter.name}>
               <TableCell className="align-top">
-                <p className="font-medium">{parameter.description}</p>
-                <code className="text-xs text-muted-foreground">{parameter.name}</code>
+                <code className="font-medium">{parameter.name}</code>
+                <p className="text-xs text-muted-foreground">{parameter.description}</p>
               </TableCell>
               <TableCell className="align-top">{KIND_LABELS[parameter.kind]}</TableCell>
               <TableCell className="align-top">
