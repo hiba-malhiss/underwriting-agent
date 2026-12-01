@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { JsonView } from "../JsonView/JsonView";
-import { ParameterBadges } from "../ParameterBadges/ParameterBadges";
+import { ParameterTable } from "../ParameterTable/ParameterTable";
 import { RuleItem } from "../RuleItem/RuleItem";
 import { usedParameters } from "../ruleText";
 
@@ -93,12 +93,15 @@ export function ProposalReview({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <Tabs defaultValue="ui">
+        <Tabs defaultValue="rules">
           <TabsList>
-            <TabsTrigger value="ui">UI</TabsTrigger>
+            <TabsTrigger value="rules">Rules ({proposal.rules.length})</TabsTrigger>
+            <TabsTrigger value="parameters">
+              Parameters ({neededParameters.length})
+            </TabsTrigger>
             <TabsTrigger value="code">Code</TabsTrigger>
           </TabsList>
-          <TabsContent value="ui" className="space-y-4 pt-2">
+          <TabsContent value="rules" className="space-y-4 pt-2">
             {proposal.rules.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 No new rules found in this document.
@@ -166,15 +169,6 @@ export function ProposalReview({
               </div>
             )}
 
-            {neededParameters.length > 0 && (
-              <div className="space-y-1.5">
-                <p className="text-sm font-medium">
-                  Parameters saved with the approved rules
-                </p>
-                <ParameterBadges parameters={neededParameters} />
-              </div>
-            )}
-
             {proposal.already_exist.length > 0 && (
               <details className="text-sm text-muted-foreground">
                 <summary className="cursor-pointer">
@@ -186,6 +180,19 @@ export function ProposalReview({
                   ))}
                 </ul>
               </details>
+            )}
+          </TabsContent>
+          <TabsContent value="parameters" className="space-y-2 pt-2">
+            <p className="text-sm text-muted-foreground">
+              The new parameters saved with the approved rules (they follow the
+              ticked rules).
+            </p>
+            {neededParameters.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No new parameters: the approved rules only use existing ones.
+              </p>
+            ) : (
+              <ParameterTable parameters={neededParameters} />
             )}
           </TabsContent>
           <TabsContent value="code" className="space-y-2 pt-2">

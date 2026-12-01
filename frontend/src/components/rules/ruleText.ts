@@ -12,6 +12,15 @@ export const KIND_LABELS: Record<Parameter["kind"], string> = {
   document: "Documents",
 };
 
+export const VALUE_TYPE_LABELS: Record<Parameter["value_type"], string> = {
+  number: "Number",
+  boolean: "Yes / no",
+  enum: "One of",
+  list: "List of",
+  text: "Text",
+  date: "Date",
+};
+
 export type ParameterLookup = Map<string, Parameter>;
 
 export function isCondition(node: Condition | ConditionGroup): node is Condition {
