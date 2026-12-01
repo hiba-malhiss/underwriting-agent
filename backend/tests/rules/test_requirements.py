@@ -13,6 +13,7 @@ from app.rules.generation.requirements import (
     build_and_validate_rules,
     build_normal_rules,
     build_opposite_rules,
+    find_requirements_to_repair,
     find_unanswered_requirements,
     validate_requirements,
     validate_rule_outcomes,
@@ -288,7 +289,12 @@ def test_a_not_handled_requirement_goes_back_to_the_model():
     proposal = propose(model)
 
     repair = model.calls[DraftRulebook][1][-1].content
-    assert f"- requirement 2 (page 1): Summary of: {OVER_65}: no rule written for it" in repair
+    to_fix = repair.split("REQUIREMENTS TO FIX:")[1]
+    # Only the unanswered requirement goes back; the valid rule is shown as kept, not to fix
+    assert f"2. (page 1, outcome: decline) Summary of: {OVER_65}" in to_fix
+    assert "Your answer: none. Problem: no rule written for it" in to_fix
+    assert "1. (page" not in to_fix
+    assert "- high_bmi_report: IF bmi greater_than 40 THEN require_document" in repair
     assert [r.rule.name for r in proposal.rules] == ["high_bmi_report", "too_old"]
     assert (proposal.not_handled, proposal.repair_rounds) == ([], 1)
 
@@ -443,18 +449,28 @@ def test_an_age_opposite_next_to_a_document_rule_for_60_to_64_is_fine():
     assert len(proposal.rules) == 2
 
 
-def test_moving_an_item_cant_hide_a_deleted_requirement():
-    # The repair answers requirement 2 twice (a rule and an acceptance) but drops requirement 1:
-    # more items, fewer requirements answered, so it's not kept
+def test_a_repair_cannot_touch_requirements_that_were_right():
+    # Requirement 3 is unanswered. The repair answers it, but also rewrites requirement 1 (valid,
+    # so frozen): that part is ignored, and requirement 1 keeps its rule
     first = draft(("high_bmi_report", 1), acceptances=[acceptance(2, None)])
-    worse = draft(("old_rule", 2, "decline"), acceptances=[acceptance(2, None)])
+    repair = draft(("rewritten_rule", 1), ("too_old", 3, "decline"))
     model = StepModel(
         [requirements((BMI_40, "require_document"), (HEART, "accept"), (OVER_65, "decline"))],
-        [first, worse],
+        [first, repair],
     )
     proposal = propose(model)
-    assert "you removed items" in model.calls[DraftRulebook][2][-1].content
-    assert [r.rule.name for r in proposal.rules] == ["high_bmi_report"]
+    assert [r.rule.name for r in proposal.rules] == ["high_bmi_report", "too_old"]
+    assert proposal.not_handled == []
+
+
+def test_a_repair_that_answers_nothing_keeps_the_old_answer():
+    # The repair sends nothing for the requirement to fix: the old (flagged) rule stays
+    first = draft(("too_old", 1, "refer"))  # wrong outcome: decline
+    model = StepModel([requirements((OVER_65, "decline"))], [first, draft()])
+    proposal = propose(model)
+    assert [r.rule.name for r in proposal.rules] == ["too_old"]
+    assert proposal.rules[0].problems  # still flagged for the reviewer
+    assert proposal.repair_rounds == 0  # no repair was kept
 
 
 # ---- Every problem shown on its rule ----
@@ -515,3 +531,33 @@ def test_no_judge_when_there_is_nothing_to_judge():
     model = StepModel([requirements((OVER_65, "decline", "max_age"))], [])
     propose(model, sample_rulebook())
     assert model.calls[JudgeAnswer] == []
+
+
+# ---- Selective repair: what goes back, and what is kept ----
+
+
+def test_only_unanswered_and_wrong_requirements_are_sent_back():
+    checked_requirements, _ = validate_requirements(
+        requirements((BMI_40, "require_document"), (OVER_65, "decline"), (HEART, "refer")),
+        TEXT,
+        GUIDE,
+        None,
+    )
+    answer = draft(("high_bmi_report", 1), ("too_old", 2, "refer"))  # 2: wrong outcome; 3: none
+    proposal, _ = build_and_validate_rules(answer, checked_requirements, None, TEXT, GUIDE, None)
+    targets = find_requirements_to_repair(answer, proposal, checked_requirements)
+    assert [target.number for target in targets] == [2, 3]
+
+
+def test_a_worse_merged_candidate_is_not_kept():
+    # The repair keeps requirement 2's wrong outcome and adds an unknown parameter: more problems
+    # than before, so the first answer is kept
+    first = draft(("high_bmi_report", 1), ("too_old", 2, "refer"))
+    broken = draft(("too_old", 2, "refer"))
+    broken.rules[0].conditions.items[0].parameter = "made_up_parameter"
+    model = StepModel(
+        [requirements((BMI_40, "require_document"), (OVER_65, "decline"))], [first, broken]
+    )
+    proposal = propose(model)
+    assert proposal.repair_rounds == 0
+    assert [r.rule.outcome for r in proposal.rules] == ["require_document", "refer"]

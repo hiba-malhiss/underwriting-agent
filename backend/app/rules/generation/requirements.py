@@ -24,6 +24,7 @@ from app.rules.generation.extraction import (
     locate_quote,
     problems_to_fix,
 )
+from app.rules.generation.parameter_checks import NEW_ALLOWED_VALUES, used_parameters
 
 # What the text says happens to the applicant. accept_with_terms: eligible with a waiting
 # period, an exclusion or a loading
@@ -268,12 +269,68 @@ def find_unanswered_requirements(
     return unanswered
 
 
-def count_answered_requirements(draft: DraftRulebook) -> int:
-    """How many requirements the answer has a rule or an acceptance for. A repair must never
-    lower it (counting items would let a repair hide a deletion by moving another item)."""
-    with_rule = {draft_rule.requirement for draft_rule in draft.rules}
-    with_acceptance = {acceptance.requirement for acceptance in draft.acceptances}
-    return len(with_rule | with_acceptance)
+def answered_requirement_numbers(draft: DraftRulebook) -> set[int]:
+    """The requirements the answer has a rule or an acceptance for. A repair must never lose one
+    (comparing the numbers, not a count, so a repair can't hide a loss by adding another)."""
+    answered = {draft_rule.requirement for draft_rule in draft.rules}
+    answered |= {acceptance.requirement for acceptance in draft.acceptances}
+    return answered
+
+
+# ---- Selective repair: which requirements to send back ----
+
+
+def find_requirements_to_repair(
+    draft: DraftRulebook, proposal: Proposal, requirements: list[CheckedRequirement]
+) -> list[CheckedRequirement]:
+    """The requirements to send back to the model: unanswered ones, ones with a rule that has a
+    problem, and ones with a rule using a parameter that has a problem. The others are frozen:
+    their answers are kept as they are."""
+    to_repair = {
+        requirement.number for requirement in find_unanswered_requirements(draft, requirements)
+    }
+    broken_parameters = find_broken_parameters(proposal)
+    requirement_of_rule = map_rules_to_requirements(draft)
+    for suggested in proposal.rules:
+        number = requirement_of_rule.get(suggested.rule.name)
+        if number is None:
+            continue
+        uses_broken_parameter = bool(used_parameters([suggested.rule]) & broken_parameters)
+        if suggested.problems or uses_broken_parameter:
+            to_repair.add(number)
+    return [requirement for requirement in requirements if requirement.number in to_repair]
+
+
+def find_replaceable_parameters(
+    draft: DraftRulebook, proposal: Proposal, target_numbers: set[int]
+) -> set[str]:
+    """Parameters a repair may redefine: they have a problem and no frozen rule uses them. A
+    parameter a frozen rule uses is protected, so a repair can't break a valid rule."""
+    requirement_of_rule = map_rules_to_requirements(draft)
+    frozen_rules = [
+        suggested.rule
+        for suggested in proposal.rules
+        if requirement_of_rule.get(suggested.rule.name) not in target_numbers
+    ]
+    return find_broken_parameters(proposal) - used_parameters(frozen_rules)
+
+
+def find_broken_parameters(proposal: Proposal) -> set[str]:
+    """New parameters with a problem to fix (a growing list of allowed values is only a note)."""
+    return {
+        suggested.parameter.name
+        for suggested in proposal.parameters
+        if any(not problem.startswith(NEW_ALLOWED_VALUES) for problem in suggested.problems)
+    }
+
+
+def map_rules_to_requirements(draft: DraftRulebook) -> dict[str, int]:
+    """Rule name → the requirement it encodes (an opposite rule: its accept line)."""
+    requirement_of_rule = {draft_rule.name: draft_rule.requirement for draft_rule in draft.rules}
+    for acceptance in draft.acceptances:
+        if acceptance.opposite_rule is not None:
+            requirement_of_rule[acceptance.opposite_rule.name] = acceptance.requirement
+    return requirement_of_rule
 
 
 def describe_requirement(requirement: CheckedRequirement) -> str:

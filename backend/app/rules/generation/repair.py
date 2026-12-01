@@ -1,5 +1,8 @@
-"""The repair loop: ask the model, check its answer in code, and if there are problems send them
-back with its own answer, to fix. Both steps (requirements, rules) use it.
+"""The repair loops: ask the model, check its answer in code, and send the problems back to fix.
+
+- ask_with_repairs (step 1, requirements): the whole answer goes back with its problems.
+- ask_with_selective_repairs (step 2, rules): only the requirements that are wrong go back; the
+  rest of the answer is frozen, and each fix is merged in and checked before it's accepted.
 
 Like AUI's agent builder (validate → send the errors back → fix, at most 3 attempts). A plain
 loop, no LangGraph: the flow is a straight line.
@@ -15,7 +18,21 @@ from collections.abc import Callable
 from pydantic import BaseModel
 
 from app.infrastructure.llm import LanguageModel, LanguageModelError, Message
-from app.rules.generation.prompts import build_repair_prompt
+from app.rules.domain.models import Rulebook
+from app.rules.generation.extraction import Proposal
+from app.rules.generation.prompts import (
+    RULES_PROMPT,
+    build_repair_prompt,
+    build_rules_repair_prompt,
+)
+from app.rules.generation.requirements import (
+    CheckedRequirement,
+    DraftRulebook,
+    answered_requirement_numbers,
+    find_replaceable_parameters,
+    find_requirements_to_repair,
+    map_rules_to_requirements,
+)
 
 # Repair rounds after the first answer, so at most 3 model calls per step. Each call takes
 # around 20-40 seconds, so more rounds would make the user wait too long.
@@ -68,3 +85,91 @@ async def ask_with_repairs[Answer: BaseModel, Checked](
 
     checked, _, round_number = best
     return checked, round_number
+
+
+async def ask_with_selective_repairs(
+    model: LanguageModel,
+    prompt: str,
+    requirements: list[CheckedRequirement],
+    check: Callable[[DraftRulebook], tuple[Proposal, list[str]]],
+    current: Rulebook | None,
+) -> tuple[Proposal, int]:
+    """Step 2: one answer for every requirement, then up to MAX_REPAIRS rounds that send back only
+    the requirements that are wrong. Each fix is merged into the draft and checked as a whole; it's
+    kept only if it's no worse (see is_better). Returns the proposal and the last kept round."""
+    draft = await _ask(model, prompt, "the first answer")
+    proposal, problems = check(draft)
+    kept_round = 0
+
+    for round_number in range(1, MAX_REPAIRS + 1):
+        targets = find_requirements_to_repair(draft, proposal, requirements)
+        if not targets:
+            break
+        repair_prompt = build_rules_repair_prompt(targets, requirements, draft, proposal, current)
+        repair = await _ask(model, repair_prompt, f"repair {round_number}")
+
+        target_numbers = {target.number for target in targets}
+        replaceable = find_replaceable_parameters(draft, proposal, target_numbers)
+        candidate = merge_repair(draft, repair, target_numbers, replaceable)
+        if candidate == draft:  # the repair changed nothing
+            continue
+        candidate_proposal, candidate_problems = check(candidate)
+        if is_better(draft, proposal, problems, candidate, candidate_proposal, candidate_problems):
+            draft, proposal, problems = candidate, candidate_proposal, candidate_problems
+            kept_round = round_number
+
+    return proposal, kept_round
+
+
+def merge_repair(
+    draft: DraftRulebook,
+    repair: DraftRulebook,
+    target_numbers: set[int],
+    replaceable_parameters: set[str],
+) -> DraftRulebook:
+    """The draft with the repair's answers for the target requirements. A target the repair didn't
+    answer keeps its old answer; anything the repair wrote for another requirement is ignored.
+    Parameters: new names are added; an existing one is replaced only if it's replaceable."""
+    repaired = answered_requirement_numbers(repair) & target_numbers
+
+    rules = [rule for rule in draft.rules if rule.requirement not in repaired]
+    rules += [rule for rule in repair.rules if rule.requirement in repaired]
+    acceptances = [a for a in draft.acceptances if a.requirement not in repaired]
+    acceptances += [a for a in repair.acceptances if a.requirement in repaired]
+
+    parameters = {parameter.name: parameter for parameter in draft.parameters}
+    for parameter in repair.parameters:
+        if parameter.name not in parameters or parameter.name in replaceable_parameters:
+            parameters[parameter.name] = parameter
+
+    return DraftRulebook(parameters=list(parameters.values()), rules=rules, acceptances=acceptances)
+
+
+def is_better(
+    draft: DraftRulebook,
+    proposal: Proposal,
+    problems: list[str],
+    candidate: DraftRulebook,
+    candidate_proposal: Proposal,
+    candidate_problems: list[str],
+) -> bool:
+    """A merged candidate is kept only if: every requirement answered before is still answered;
+    every rule that was valid before still exists and is still valid; and it has no more problems
+    overall."""
+    if not answered_requirement_numbers(draft) <= answered_requirement_numbers(candidate):
+        return False
+    valid_before = {suggested.rule.name for suggested in proposal.rules if not suggested.problems}
+    valid_after = {
+        suggested.rule.name for suggested in candidate_proposal.rules if not suggested.problems
+    }
+    still_in_candidate = set(map_rules_to_requirements(candidate))
+    if not (valid_before & still_in_candidate) <= valid_after:
+        return False
+    return len(candidate_problems) <= len(problems)
+
+
+async def _ask(model: LanguageModel, prompt: str, when: str) -> DraftRulebook:
+    try:
+        return await model.structured(RULES_PROMPT, [Message("user", prompt)], DraftRulebook)
+    except LanguageModelError as error:  # say which round, to find the cause
+        raise LanguageModelError(f"{error} [DraftRulebook, {when}]") from error

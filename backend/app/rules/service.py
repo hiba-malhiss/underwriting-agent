@@ -2,9 +2,10 @@
 
 - propose_from_guideline: a guideline file → read it → step 1: the LLM lists what it requires
   → step 2: the LLM writes the parameters and rules for it (an accept line's rule is its
-  opposite rule, built by code: acceptances.py) → checks (requirements.py, extraction.py), each
-  step with the repair loop (repair.py) → the judge reads the final rules (judge.py) → a
-  Proposal. Nothing is saved: a human approves first.
+  opposite rule, built by code: acceptances.py) → checks (requirements.py, extraction.py) →
+  repairs (repair.py: step 1 sends its whole answer back, step 2 only the requirements that are
+  wrong) → the judge reads the final rules (judge.py) → a Proposal. Nothing is saved: a human
+  approves first.
 - save_additions: the additions a human approved → version N+1 = all current rules + them.
   Nothing is removed or changed, and it's refused if the rules changed since the proposal.
 
@@ -24,17 +25,15 @@ from app.rules.generation.judge import judge_proposal
 from app.rules.generation.parameter_checks import merge_parameters
 from app.rules.generation.prompts import (
     REQUIREMENTS_PROMPT,
-    RULES_PROMPT,
     build_requirements_prompt,
     build_rules_prompt,
 )
-from app.rules.generation.repair import ask_with_repairs
+from app.rules.generation.repair import ask_with_repairs, ask_with_selective_repairs
 from app.rules.generation.requirements import (
     CheckedRequirement,
     DraftRulebook,
     RequirementList,
     build_and_validate_rules,
-    count_answered_requirements,
     validate_requirements,
 )
 from app.rules.persistence.repository import RulebookRepository, RulebookVersion, RuleReview
@@ -111,14 +110,10 @@ class RulesService:
             proposal, _ = check(DraftRulebook(parameters=[], rules=[], acceptances=[]))
             return proposal, 0
 
+        # One answer for every requirement; then only the wrong ones go back to be fixed
         prompt = build_rules_prompt(to_add, _rulebook(current))
-        proposal, repairs = await ask_with_repairs(
-            self._model,
-            RULES_PROMPT,
-            prompt,
-            DraftRulebook,
-            check,
-            count=count_answered_requirements,
+        proposal, repairs = await ask_with_selective_repairs(
+            self._model, prompt, to_add, check, _rulebook(current)
         )
 
         # The judge reads the final rules once; its verdicts are for the reviewer only

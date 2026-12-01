@@ -26,7 +26,12 @@ from app.infrastructure.document_reader import DocumentText
 from app.rules.domain.models import Rulebook
 from app.rules.domain.validation import OPERATORS_BY_VALUE_TYPE
 from app.rules.generation.extraction import Proposal
-from app.rules.generation.requirements import CheckedRequirement
+from app.rules.generation.parameter_checks import merge_parameters
+from app.rules.generation.requirements import (
+    CheckedRequirement,
+    DraftRulebook,
+    map_rules_to_requirements,
+)
 from app.rules.generation.snapshot import rule_line, snapshot
 
 _SNAPSHOT_FORMAT = """a snapshot of the CURRENT rulebook (one line per parameter:
@@ -163,6 +168,59 @@ def build_rules_prompt(requirements: list[CheckedRequirement], current: Rulebook
         for r in requirements
     )
     return f"CURRENT RULEBOOK (snapshot):\n{snapshot(current)}\n\nREQUIREMENTS:\n{listed}"
+
+
+def build_rules_repair_prompt(
+    targets: list[CheckedRequirement],
+    requirements: list[CheckedRequirement],
+    draft: DraftRulebook,
+    proposal: Proposal,
+    current: Rulebook | None,
+) -> str:
+    """The requirements to fix, each with its current answer and problems; the parameters to
+    reuse; and, for context, every requirement and the rules that are already right."""
+    current = current or Rulebook(parameters=[], rules=[])
+    registry = Rulebook(
+        parameters=merge_parameters(current.parameters, draft.parameters), rules=current.rules
+    )
+    target_numbers = {target.number for target in targets}
+    requirement_of_rule = map_rules_to_requirements(draft)
+
+    context = [f"{r.number}. ({r.outcome}) {r.summary}" for r in requirements]
+    kept_rules = [
+        rule_line(suggested.rule)
+        for suggested in proposal.rules
+        if requirement_of_rule.get(suggested.rule.name) not in target_numbers
+    ]
+
+    to_fix = []
+    for target in targets:
+        to_fix.append(
+            f"{target.number}. (page {target.source.page or '?'}, outcome: {target.outcome}) "
+            f'{target.summary}\n   Text: "{target.source.quote}"'
+        )
+        answers = [rule for rule in draft.rules if rule.requirement == target.number]
+        answers += [a for a in draft.acceptances if a.requirement == target.number]
+        if not answers:
+            to_fix.append("   Your answer: none. Problem: no rule written for it")
+        for answer in answers:
+            to_fix.append(f"   Your answer: {answer.model_dump_json(exclude_none=True)}")
+        for suggested in proposal.rules:
+            if requirement_of_rule.get(suggested.rule.name) == target.number:
+                to_fix += [f"   Problem: {problem}" for problem in suggested.problems]
+
+    return "\n\n".join(
+        [
+            "Answer ONLY the requirements listed at the end, to fix: send their rules or "
+            "acceptances again, fixed. Reuse the parameters in the snapshot; add a parameter only "
+            "if none fits. Leave everything else out: the other rules are kept as they are.",
+            f"CURRENT RULEBOOK AND PARAMETERS TO REUSE (snapshot):\n{snapshot(registry)}",
+            "ALL REQUIREMENTS (context):\n" + "\n".join(context),
+            "RULES ALREADY RIGHT (kept, don't repeat them):\n"
+            + ("\n".join(kept_rules) or "(none)"),
+            "REQUIREMENTS TO FIX:\n" + "\n".join(to_fix),
+        ]
+    )
 
 
 # ---- The judge: does each rule mean what its quote says ----

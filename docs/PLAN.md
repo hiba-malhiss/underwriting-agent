@@ -110,10 +110,15 @@ Applicant docs ─► read (OCR) ─► LLM fills parameter values (with sources
       On save, the reviewer's decision on every suggested rule is stored next to the
       judge's verdict, and the page shows how often they agree (to decide, with data, whether
       the judge may ever loop back into the repairs)
-    - **Repair loop:** if a step has problems, they go back to the LLM with its own answer, to
-      fix (at most 2 times); the answer with the fewest problems is kept. A repair that answers
-      fewer requirements than an earlier answer is never kept. A plain loop, no
-      LangGraph (the flow is a straight line)
+    - **Repair loop** (at most 2 rounds, a plain loop, no LangGraph):
+      - step 1: the whole answer goes back with its problems; the answer with the fewest
+        problems that answers no fewer requirements is kept;
+      - step 2 (**selective**): code finds the requirements that are unanswered or have a
+        problem; only those go back, with the parameters to reuse and the rules already right as
+        context. The fix is merged in (other answers frozen; a parameter a frozen rule uses is
+        protected; a requirement the repair skipped keeps its answer) and the merged draft is
+        checked as a whole. It's kept only if no answered requirement is lost, no valid rule
+        breaks, and there are no more problems
   - **C. API:** `POST /rules/proposals` (a guideline file → suggested additions; not stored) and
     `POST /rules/versions` (the approved additions → version N+1 = **all the current rules + the
     approved additions**; nothing is removed or changed)
