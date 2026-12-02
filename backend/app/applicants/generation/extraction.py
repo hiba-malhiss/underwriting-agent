@@ -1,9 +1,10 @@
-"""The LLM's answer for one document (the values it found), and its validation by code: the
-parameter exists, the value fits it, and the quote is really in the text (which gives its page).
-Nothing is dropped: a value with problems is kept with them, and merging leaves it unused."""
+"""The LLM's answer for one document (the values it found, each with the lines that show it),
+and its validation by code: the parameter exists, the value fits it, and the lines exist (their
+exact text is copied as the quote, with its page). Nothing is dropped: a value with problems is
+kept with them, and merging leaves it unused."""
 
 from app.applicants.domain.values import ValidatedValue, ValueSource
-from app.infrastructure.document_reader import DocumentText
+from app.infrastructure.document_text import DocumentText
 from app.rules.domain.models import Parameter, Scalar, Strict
 from app.rules.domain.validation import value_problem
 
@@ -13,7 +14,9 @@ class ExtractedValue(Strict):
 
     parameter: str  # the parameter's name
     value: Scalar | list[str]
-    quote: str  # copied word for word from the document
+    # The lines that show it (the same number twice for one line): code copies them as the quote
+    first_line: int
+    last_line: int
 
 
 class ExtractionResult(Strict):
@@ -25,6 +28,7 @@ def validate_extracted_values(
     text: DocumentText,
     document_name: str,
     parameters: list[Parameter],
+    max_quote_lines: int,
 ) -> list[ValidatedValue]:
     """Each value the LLM found in this document, with its problems (none: it can be used)."""
     parameters_by_name = {parameter.name: parameter for parameter in parameters}
@@ -38,12 +42,10 @@ def validate_extracted_values(
             problem = value_problem(parameter, extracted.value)
             if problem:
                 problems.append(problem)
-        pages = text.locate(extracted.quote)
-        if pages is None:
-            problems.append("quote not found in the document")
-        source = ValueSource(
-            document=document_name, page=pages[0] if pages else None, quote=extracted.quote
+        source, source_problems = build_value_source(
+            text, document_name, extracted.first_line, extracted.last_line, max_quote_lines
         )
+        problems += source_problems
         validated.append(
             ValidatedValue(
                 parameter=extracted.parameter,
@@ -53,3 +55,16 @@ def validate_extracted_values(
             )
         )
     return validated
+
+
+def build_value_source(
+    text: DocumentText, document_name: str, first_line: int, last_line: int, max_lines: int
+) -> tuple[ValueSource, list[str]]:
+    """The value's source made of those lines: their exact text and first page. Lines that don't
+    exist, or too many of them, are a problem (the source then only says which lines)."""
+    evidence = text.get_evidence(first_line, last_line, max_lines)
+    lines = f"lines {first_line}–{last_line}"
+    if evidence is None:
+        problem = f"{lines} aren't lines of the document, or are more than {max_lines} lines"
+        return ValueSource(document=document_name, page=None, quote=lines), [problem]
+    return ValueSource(document=document_name, page=evidence.first_page, quote=evidence.quote), []

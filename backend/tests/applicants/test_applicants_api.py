@@ -17,7 +17,7 @@ from tests.applicants.test_applicant_service import (
 
 
 def client_with(repository: FakeRepository) -> TestClient:
-    service = ApplicantService(FakeFiles(), FakeReader(), FakeModel(), repository)
+    service = ApplicantService(FakeFiles(), FakeReader(), FakeModel(), repository, 20)
     app.dependency_overrides = {get_applicant_service: lambda: service}
     return TestClient(app)
 

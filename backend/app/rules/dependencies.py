@@ -16,6 +16,7 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.errors import ServiceUnavailableError
+from app.core.settings import settings
 from app.documents.dependencies import get_stores
 from app.documents.types import DocumentType
 from app.infrastructure.document_reader import DocumentReader
@@ -72,4 +73,6 @@ def get_rules_service(
     repository: Annotated[RulebookRepository, Depends(get_rulebook_repository)],
 ) -> RulesService:
     # Guidelines are the "requirement" documents' container
-    return RulesService(stores[DocumentType.REQUIREMENT], reader, model, repository)
+    return RulesService(
+        stores[DocumentType.REQUIREMENT], reader, model, repository, settings.max_quote_lines
+    )

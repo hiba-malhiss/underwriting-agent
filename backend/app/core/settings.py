@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     # The largest document accepted, per file
     max_upload_mb: int = Field(default=20, gt=0)
 
+    # The most lines the LLM may point to as the evidence for one requirement or value: enough for
+    # a table row or a long condition, not a whole section (which would be useless to check)
+    max_quote_lines: int = Field(default=20, gt=0, validation_alias="MAX_QUOTE_LINES")
+
     @model_validator(mode="after")
     def storage_configured(self) -> "Settings":
         if not self.azure_storage_account_url:

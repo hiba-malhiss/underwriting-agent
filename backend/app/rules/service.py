@@ -15,7 +15,8 @@ Plain Python on purpose: no FastAPI. Its parts are passed in, so tests give it f
 from dataclasses import replace
 
 from app.core.errors import ConflictError
-from app.infrastructure.document_reader import DocumentReader, DocumentText
+from app.infrastructure.document_reader import DocumentReader
+from app.infrastructure.document_text import DocumentText
 from app.infrastructure.llm import LanguageModel
 from app.infrastructure.storage.blob import BlobStore
 from app.rules.domain.models import Rulebook
@@ -50,11 +51,13 @@ class RulesService:
         reader: DocumentReader,
         model: LanguageModel,
         repository: RulebookRepository,
+        max_quote_lines: int,
     ):
         self._guideline_file = guideline_file
         self._reader = reader
         self._model = model
         self._repository = repository
+        self._max_quote_lines = max_quote_lines  # the most lines one requirement may quote
 
     async def propose_from_guideline(self, document_name: str) -> Proposal:
         # 1. The document and the current rulebook
@@ -65,7 +68,7 @@ class RulesService:
         requirements, repairs_1 = await self._extract_requirements(document_name, text, current)
 
         # 3. The rules for those requirements (step 2)
-        proposal, repairs_2 = await self._generate_rules(requirements, document_name, text, current)
+        proposal, repairs_2 = await self._generate_rules(requirements, document_name, current)
 
         return replace(proposal, repair_rounds=repairs_1 + repairs_2)
 
@@ -76,7 +79,8 @@ class RulesService:
     async def _extract_requirements(
         self, document_name: str, text: DocumentText, current: RulebookVersion | None
     ) -> tuple[list[CheckedRequirement], int]:
-        """Every requirement in the text, each quote checked (and fixed by the model if needed)."""
+        """Every requirement in the text, each with the lines that state it copied as its quote
+        (and fixed by the model if needed)."""
         prompt = build_requirements_prompt(document_name, text, _rulebook(current))
         return await ask_with_repairs(
             self._model,
@@ -84,7 +88,7 @@ class RulesService:
             prompt,
             RequirementList,
             check=lambda answer: validate_requirements(
-                answer, text, document_name, _rulebook(current)
+                answer, text, document_name, _rulebook(current), self._max_quote_lines
             ),
             count=lambda answer: len(answer.requirements),
         )
@@ -93,7 +97,6 @@ class RulesService:
         self,
         requirements: list[CheckedRequirement],
         document_name: str,
-        text: DocumentText,
         current: RulebookVersion | None,
     ) -> tuple[Proposal, int]:
         """The parameters and rules for the requirements that need one, checked, every one of
@@ -103,7 +106,7 @@ class RulesService:
 
         def check(draft: DraftRulebook):
             return build_and_validate_rules(
-                draft, to_add, _rulebook(current), text, document_name, version
+                draft, to_add, _rulebook(current), document_name, version
             )
 
         if not to_add:  # nothing new in the document: no need to ask

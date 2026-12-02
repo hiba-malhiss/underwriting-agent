@@ -14,9 +14,10 @@ from app.applicants.service import (
     CheckRejectedError,
     NoRulesError,
 )
-from app.infrastructure.document_reader import DocumentText, PageSpan
+from app.infrastructure.document_text import DocumentText, PageSpan
 from app.rules.domain.models import Rulebook
 from app.rules.persistence.repository import RulebookVersion
+from tests.infrastructure.test_document_text import with_lines
 
 APPLICANT = uuid4()
 REPORT = f"{APPLICANT}/report.pdf"
@@ -62,14 +63,14 @@ RULEBOOK = Rulebook.model_validate(
     }
 )
 
-# Each file's text, and the values the (fake) LLM finds in it
+# Each file's text, and the values the (fake) LLM finds in it, each with the line that shows it
 TEXTS = {
-    REPORT: "Medical report. Age: 62. Body mass index: 37.",
-    FORM: "Application form. Age: 62.",
+    REPORT: "Medical report.\nAge: 62\nBody mass index: 37",
+    FORM: "Application form.\nAge: 62",
 }
 FOUND = {
-    REPORT: [("age", 62, "Age: 62"), ("bmi", 37, "Body mass index: 37")],
-    FORM: [("age", 62, "Age: 62")],
+    REPORT: [("age", 62, 2), ("bmi", 37, 3)],
+    FORM: [("age", 62, 2)],
 }
 
 
@@ -81,7 +82,7 @@ class FakeFiles:
 class FakeReader:
     async def read(self, data):
         content = TEXTS[data.decode()]
-        return DocumentText(content, [PageSpan(1, 0, len(content))])
+        return with_lines(DocumentText(content, [PageSpan(1, 0, len(content))]))
 
 
 class FakeModel:
@@ -91,8 +92,16 @@ class FakeModel:
         self.found = found
 
     async def structured(self, system, messages, output):
-        document = next(name for name, text in TEXTS.items() if text in messages[0].content)
-        values = [{"parameter": p, "value": v, "quote": q} for p, v, q in self.found[document]]
+        # Each text's first line is its title, shown in the prompt as line 1
+        document = next(
+            name
+            for name, text in TEXTS.items()
+            if f"[1] {text.splitlines()[0]}" in messages[0].content
+        )
+        values = [
+            {"parameter": p, "value": v, "first_line": line, "last_line": line}
+            for p, v, line in self.found[document]
+        ]
         return ExtractionResult.model_validate({"values": values})
 
 
@@ -108,7 +117,7 @@ class FakeRepository:
 
 def check(documents, model=None, repository=None):
     service = ApplicantService(
-        FakeFiles(), FakeReader(), model or FakeModel(), repository or FakeRepository()
+        FakeFiles(), FakeReader(), model or FakeModel(), repository or FakeRepository(), 20
     )
     return asyncio.run(service.check_applicant(APPLICANT, documents))
 
@@ -134,7 +143,7 @@ def test_a_file_holding_the_report_and_the_ecg_counts_as_both():
 
 
 def test_conflicting_values_are_not_used_so_the_rule_lacks_data():
-    found = {**FOUND, FORM: [("age", 58, "Age: 62")]}  # quote shows 62, but different value
+    found = {**FOUND, FORM: [("age", 58, 2)]}  # a different age from the report's
     result = check(
         [ApplicantDocument(REPORT, ["medical_report"]), ApplicantDocument(FORM, [])],
         model=FakeModel(found),

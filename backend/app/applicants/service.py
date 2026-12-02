@@ -65,11 +65,13 @@ class ApplicantService:
         reader: DocumentReader,
         model: LanguageModel,
         repository: RulebookRepository,
+        max_quote_lines: int,
     ):
         self._applicant_files = applicant_files
         self._reader = reader
         self._model = model
         self._repository = repository
+        self._max_quote_lines = max_quote_lines  # the most lines one value may quote
 
     async def check_applicant(
         self, applicant_id: UUID, documents: list[ApplicantDocument]
@@ -118,7 +120,9 @@ class ApplicantService:
         result = await self._model.structured(
             EXTRACTION_PROMPT, [Message("user", prompt)], ExtractionResult
         )
-        return validate_extracted_values(result, text, document_name, parameters)
+        return validate_extracted_values(
+            result, text, document_name, parameters, self._max_quote_lines
+        )
 
 
 def _ensure_valid_documents(

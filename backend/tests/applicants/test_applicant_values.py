@@ -88,10 +88,19 @@ def test_a_value_with_problems_is_not_used_but_a_good_one_from_another_document_
 
 def test_only_values_with_problems_means_not_used():
     [bmi] = merge_extracted_values(
-        [validated("bmi", 37, "a.pdf", ["quote not found in the document"])]
+        [
+            validated(
+                "bmi",
+                37,
+                "a.pdf",
+                ["lines 3–3 aren't lines of the document, or are more than 20 lines"],
+            )
+        ]
     )
     assert bmi.value is None
-    assert bmi.problems == ["a.pdf: quote not found in the document"]
+    assert bmi.problems == [
+        "a.pdf: lines 3–3 aren't lines of the document, or are more than 20 lines"
+    ]
 
 
 def test_a_yes_no_document_parameter_is_left_missing_not_filled():

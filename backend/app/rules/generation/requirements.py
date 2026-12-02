@@ -1,7 +1,8 @@
 """Reading guidelines in 2 steps, so a missed rule shows up as a problem instead of silence.
 
-Step 1: the LLM lists every requirement in the text, with its exact quote and the outcome the
-text states. Code numbers them, checks each quote, and decides which need a rule.
+Step 1: the LLM lists every requirement in the text, with the lines that state it and the
+outcome the text states. Code numbers them, copies those lines as the quote (so it's the exact
+text, with its pages), and decides which need a rule.
 
 Step 2: the LLM writes a rule for each requirement, or an acceptance for each "accept" line (code
 builds its opposite rule, acceptances.py). Code gives each rule its requirement's quote, checks
@@ -13,15 +14,12 @@ Nothing is saved here. The rules then go through the usual checks (extraction.py
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from pydantic import Field
-
-from app.infrastructure.document_reader import DocumentText
+from app.infrastructure.document_text import DocumentText
 from app.rules.domain.models import Outcome, Parameter, Rule, Rulebook, RuleLogic, Source, Strict
 from app.rules.generation.acceptances import DraftAcceptance, build_decline_conditions
 from app.rules.generation.extraction import (
     Proposal,
     check_suggestions,
-    locate_quote,
     problems_to_fix,
 )
 from app.rules.generation.parameter_checks import NEW_ALLOWED_VALUES, used_parameters
@@ -46,7 +44,9 @@ RULE_OUTCOME: dict[StatedOutcome, Outcome] = {
 class Requirement(Strict):
     """One requirement as the LLM writes it."""
 
-    quote: str = Field(min_length=1)
+    # The lines that state it (the same number twice for one line): code copies them as the quote
+    first_line: int
+    last_line: int
     summary: str  # the requirement in one full sentence, readable without the text
     outcome: StatedOutcome
     covered_by: str | None  # the current rule that already does exactly this, if any
@@ -58,7 +58,7 @@ class RequirementList(Strict):
 
 @dataclass(frozen=True)
 class CheckedRequirement:
-    """A requirement after code checked it: numbered, its quote located, its problems listed."""
+    """A requirement after code checked it: numbered, its lines copied, its problems listed."""
 
     number: int
     summary: str
@@ -74,14 +74,20 @@ class CheckedRequirement:
 
 
 def validate_requirements(
-    answer: RequirementList, text: DocumentText, document_name: str, current: Rulebook | None
+    answer: RequirementList,
+    text: DocumentText,
+    document_name: str,
+    current: Rulebook | None,
+    max_quote_lines: int,
 ) -> tuple[list[CheckedRequirement], list[str]]:
-    """Number the requirements, locate each quote in the text, and check each covered_by names a
-    current rule. Returns the checked requirements and every problem."""
+    """Number the requirements, copy each one's lines as its quote, and check each covered_by
+    names a current rule. Returns the checked requirements and every problem."""
     current_rule_names = {rule.name for rule in current.rules} if current else set()
     checked_requirements = []
     for number, requirement in enumerate(answer.requirements, start=1):
-        source, problems = locate_quote(requirement.quote, text, document_name)
+        source, problems = build_source(
+            text, document_name, requirement.first_line, requirement.last_line, max_quote_lines
+        )
         covered_by = requirement.covered_by
         if covered_by is not None and covered_by not in current_rule_names:
             problems.append(f"covered_by: there is no current rule '{covered_by}'")
@@ -101,6 +107,29 @@ def validate_requirements(
         for problem in requirement.problems:
             all_problems.append(f"requirement {requirement.number}: {problem}")
     return checked_requirements, all_problems
+
+
+def build_source(
+    text: DocumentText, document_name: str, first_line: int, last_line: int, max_lines: int
+) -> tuple[Source, list[str]]:
+    """The source made of those lines: their exact text and page(s). Lines that don't exist, or
+    too many of them, are a problem (the source then only says which lines were given)."""
+    evidence = text.get_evidence(first_line, last_line, max_lines)
+    if evidence is None:
+        lines = f"lines {first_line}–{last_line}"
+        problem = (
+            f"{lines} aren't lines of the text, or are more than {max_lines} lines: give the "
+            "first and last line that state it"
+        )
+        return Source(document=document_name, quote=lines), [problem]
+    last_page = evidence.last_page if evidence.last_page != evidence.first_page else None
+    source = Source(
+        document=document_name,
+        page=evidence.first_page,
+        last_page=last_page,
+        quote=evidence.quote,
+    )
+    return source, []
 
 
 # ---- Step 2: rules ----
@@ -124,7 +153,6 @@ def build_and_validate_rules(
     draft: DraftRulebook,
     requirements: list[CheckedRequirement],
     current: Rulebook | None,
-    text: DocumentText,
     document_name: str,
     based_on_version: int | None,
 ) -> tuple[Proposal, list[str]]:
@@ -142,10 +170,10 @@ def build_and_validate_rules(
     for rule_name, wrong_outcome in validate_rule_outcomes(draft, requirements).items():
         problems_by_rule.setdefault(rule_name, []).extend(wrong_outcome)
 
-    # 2. The usual checks (quotes, the rulebook's shape, duplicates of current rules); each rule
+    # 2. The usual checks (the rulebook's shape, duplicates of current rules); each rule
     # is created with all its problems, so the reviewer sees them too
     proposal = check_suggestions(
-        all_rules, current, text, document_name, based_on_version, problems_by_rule
+        all_rules, current, document_name, based_on_version, problems_by_rule
     )
 
     # 3. Requirements the LLM didn't answer (not the accept lines it chose to leave without a

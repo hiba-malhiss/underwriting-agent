@@ -3,10 +3,10 @@
 Steps:
 1. Parameters are checked against the current rulebook, the registry (parameter_checks.py);
    rules are deduplicated by what they do, not their name.
-2. Verify each rule's quote against the document (parameters have no quote).
-3. Validate the combined rulebook; flag new parameters that no rule uses.
-4. Return suggestions and problems for human review (and, through problems_to_fix, for the
+2. Validate the combined rulebook; flag new parameters that no rule uses.
+3. Return suggestions and problems for human review (and, through problems_to_fix, for the
    model to fix).
+Each rule's quote is already the document's exact text (copied from the lines it came from).
 
 Nothing is saved here.
 """
@@ -14,14 +14,12 @@ Nothing is saved here.
 from dataclasses import dataclass, field
 from typing import Literal
 
-from app.infrastructure.document_reader import DocumentText
 from app.rules.domain.models import (
     Condition,
     ConditionGroup,
     Parameter,
     Rule,
     Rulebook,
-    Source,
 )
 from app.rules.domain.validation import find_problems
 from app.rules.generation.parameter_checks import (
@@ -74,13 +72,14 @@ class Proposal:
 def check_suggestions(
     suggested: Rulebook,
     current: Rulebook | None,
-    text: DocumentText,
     document_name: str,
     based_on_version: int | None,
     problems_by_rule: dict[str, list[str]] | None = None,
 ) -> Proposal:
-    """The suggestions checked against the current rulebook and the text. `problems_by_rule`:
-    problems the caller already found, by rule name, shown on those rules too."""
+    """The suggestions checked against the current rulebook. Each rule's source (its exact
+    quote and page) is already set from the lines it came from: nothing is searched for.
+    `problems_by_rule`: problems the caller already found, by rule name, shown on those rules
+    too."""
     current = current or Rulebook(parameters=[], rules=[])
     problems_by_rule = problems_by_rule or {}
 
@@ -92,13 +91,10 @@ def check_suggestions(
         current.rules,
     )
 
-    # 2. Verify rule quotes and get correct page numbers.
-    located_rules = [locate_source(r, text, document_name) for r in rules]
-
-    # 3. Validate old + new rules together.
+    # 2. Validate old + new rules together.
     combined = Rulebook(
         parameters=merge_parameters(current.parameters, params.parameters),
-        rules=current.rules + [r for r, _ in located_rules],
+        rules=current.rules + rules,
     )
 
     validation_errors = collect_validation_errors(
@@ -107,7 +103,7 @@ def check_suggestions(
     )
     unused_errors = flag_unused_parameters(params.parameters, combined)
 
-    # 4. Prepare suggestions for human review.
+    # 3. Prepare suggestions for human review.
     return Proposal(
         based_on_version=based_on_version,
         document=document_name,
@@ -126,13 +122,12 @@ def check_suggestions(
             SuggestedRule(
                 r,
                 merge_errors(
-                    quote_errors,
                     rule_errors.get(f"rule {r.name}", []),
                     validation_errors.get(f"rule {r.name}", []),
                     problems_by_rule.get(r.name, []),
                 ),
             )
-            for r, quote_errors in located_rules
+            for r in rules
         ],
         already_exist=params.already_exist + existing_rules,
     )
@@ -226,32 +221,6 @@ def value_key(value):
 
 def normalize_quote(quote: str) -> str:
     return " ".join(quote.split()).lower().strip(" .")
-
-
-def locate_source(
-    item: Rule,
-    text: DocumentText,
-    document_name: str,
-):
-    """Verify a rule's quote and find its actual document page."""
-    source, errors = locate_quote(item.source.quote, text, document_name)
-    return item.model_copy(update={"source": source}), errors
-
-
-def locate_quote(quote: str, text: DocumentText, document_name: str) -> tuple[Source, list[str]]:
-    """The quote's source with its real page(s), or a problem if it isn't in the text."""
-    pages = text.locate(quote)
-    if pages is None:
-        return Source(document=document_name, quote=quote), [
-            "quote not found in the document (made up or paraphrased?)"
-        ]
-    first, last = pages
-    return Source(
-        document=document_name,
-        page=first,
-        last_page=last if last != first else None,
-        quote=quote,
-    ), []
 
 
 def flag_unused_parameters(

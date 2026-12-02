@@ -1,24 +1,26 @@
-"""Checks on the LLM's suggestions: what's skipped, how quotes and pages are set, and which item
-each problem belongs to. The LLM is replaced by a fixed answer (the whole flow is in
-test_requirements.py)."""
+"""Checks on the LLM's suggestions: what's skipped, and which item each problem belongs to. The
+LLM is replaced by a fixed answer (the whole flow is in test_requirements.py)."""
 
-from app.infrastructure.document_reader import DocumentText, PageSpan
+from app.infrastructure.document_text import DocumentText, PageSpan
 from app.rules.domain.models import Parameter, Rulebook
 from app.rules.generation.extraction import check_suggestions
+from tests.infrastructure.test_document_text import with_lines
 from tests.rules.sample import sample_rulebook
 
 GUIDE = "guidelines.pdf"
 PAGE_1 = "Applicants over 65 years of age are not eligible.\nA BMI above 40 requires a\n"
 PAGE_2 = "medical report.\nHeart conditions are at the underwriter's discretion."
-TEXT = DocumentText(
-    PAGE_1 + PAGE_2,
-    [PageSpan(1, 0, len(PAGE_1)), PageSpan(2, len(PAGE_1), len(PAGE_1) + len(PAGE_2))],
+TEXT = with_lines(
+    DocumentText(
+        PAGE_1 + PAGE_2,
+        [PageSpan(1, 0, len(PAGE_1)), PageSpan(2, len(PAGE_1), len(PAGE_1) + len(PAGE_2))],
+    )
 )
 
 
 def source(quote: str) -> dict:
-    # What the LLM sends: its own document/page guesses, which the code replaces
-    return {"document": "whatever", "page": 9, "quote": quote}
+    # A rule's source, already set from its requirement's lines (the exact text and pages)
+    return {"document": GUIDE, "page": 1, "last_page": 2, "quote": quote}
 
 
 def suggestion(parameters: list[dict], rules: list[dict]) -> Rulebook:
@@ -45,26 +47,14 @@ BMI_RULE = {
 
 
 def check(suggested: Rulebook, current: Rulebook | None = None):
-    return check_suggestions(suggested, current, TEXT, GUIDE, based_on_version=None)
+    return check_suggestions(suggested, current, GUIDE, based_on_version=None)
 
 
-# The document and page come from where the quote really is, not from the LLM
-def test_sources_are_set_from_the_document_even_across_pages():
-    proposal = check(suggestion([BMI], [BMI_RULE]))
-    rule = proposal.rules[0]
+# A rule's source comes from its requirement's lines: kept as it is, nothing is searched for
+def test_a_rules_source_is_kept_as_it_was_set():
+    rule = check(suggestion([BMI], [BMI_RULE])).rules[0]
     assert rule.problems == []
-    assert (rule.rule.source.document, rule.rule.source.page, rule.rule.source.last_page) == (
-        GUIDE,
-        1,
-        2,  # the sentence starts on page 1 and ends on page 2
-    )
-
-
-def test_a_quote_not_in_the_document_is_flagged():
-    made_up = {**BMI_RULE, "source": source("A BMI above 45 is not eligible.")}
-    rule = check(suggestion([BMI], [made_up])).rules[0]
-    assert rule.problems == ["quote not found in the document (made up or paraphrased?)"]
-    assert rule.rule.source.page is None
+    assert rule.rule.source.model_dump() == source("A BMI above 40 requires a medical report.")
 
 
 # Additions only: a parameter with an existing name and the same type IS the existing one

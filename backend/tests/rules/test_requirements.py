@@ -28,13 +28,26 @@ BMI_40 = "A BMI above 40 requires a medical report."  # runs from page 1 onto pa
 HEART = "Heart conditions are at the underwriter's discretion."
 
 
+def lines_of(quote: str) -> tuple[int, int]:
+    """The first and last line of TEXT that hold `quote` (lines 99–99, which don't exist, for a
+    sentence that isn't in the text): what the LLM answers instead of writing the quote."""
+    content = TEXT.content.replace("\n", " ")
+    start = content.find(quote)
+    if start == -1:
+        return 99, 99
+    end = start + len(quote) - 1
+    numbers = [line.number for line in TEXT.lines if line.start <= end and start <= line.end]
+    return numbers[0], numbers[-1]
+
+
 def requirements(*items: tuple) -> RequirementList:
-    """(quote, stated outcome[, covered_by]) → the step 1 answer."""
+    """(quote, stated outcome[, covered_by]) → the step 1 answer, pointing to the quote's lines."""
     return RequirementList.model_validate(
         {
             "requirements": [
                 {
-                    "quote": item[0],
+                    "first_line": lines_of(item[0])[0],
+                    "last_line": lines_of(item[0])[1],
                     "summary": f"Summary of: {item[0]}",
                     "outcome": item[1],
                     "covered_by": item[2] if len(item) > 2 else None,
@@ -43,6 +56,10 @@ def requirements(*items: tuple) -> RequirementList:
             ]
         }
     )
+
+
+def validate(answer: RequirementList, current: Rulebook | None = None):
+    return validate_requirements(answer, TEXT, GUIDE, current, max_quote_lines=20)
 
 
 AGE = {"name": "age", "kind": "application", "value_type": "number", "description": "Age"}
@@ -107,34 +124,32 @@ def draft(*rules: tuple, parameters=(BMI,), acceptances=()) -> DraftRulebook:
 # ---- Step 1 ----
 
 
-def test_requirements_are_numbered_and_their_quotes_checked():
-    checked_requirements, problems = validate_requirements(
-        requirements((BMI_40, "require_document"), ("Made up sentence.", "require_document")),
-        TEXT,
-        GUIDE,
-        None,
+def test_requirements_are_numbered_and_their_lines_copied_as_the_quote():
+    checked_requirements, problems = validate(
+        requirements((BMI_40, "require_document"), ("Made up sentence.", "require_document"))
     )
     assert [r.number for r in checked_requirements] == [1, 2]
+    assert checked_requirements[0].source.quote == BMI_40  # the text's lines, copied exactly
     assert (
         checked_requirements[0].source.page,
         checked_requirements[0].source.last_page,
         checked_requirements[0].problems,
     ) == (1, 2, [])
-    assert checked_requirements[1].problems == [
-        "quote not found in the document (made up or paraphrased?)"
-    ]
-    assert problems == ["requirement 2: quote not found in the document (made up or paraphrased?)"]
+    lines_problem = (
+        "lines 99–99 aren't lines of the text, or are more than 20 lines: give the first and "
+        "last line that state it"
+    )
+    assert checked_requirements[1].problems == [lines_problem]
+    assert problems == [f"requirement 2: {lines_problem}"]
 
 
 def test_code_decides_which_requirements_need_a_rule():
-    checked_requirements, problems = validate_requirements(
+    checked_requirements, problems = validate(
         requirements(
             (BMI_40, "require_document"),
             (HEART, "accept"),  # its opposite is a rule too
             (OVER_65, "decline", "max_age"),  # a current rule already does it
         ),
-        TEXT,
-        GUIDE,
         sample_rulebook(),
     )
     assert problems == []
@@ -142,8 +157,8 @@ def test_code_decides_which_requirements_need_a_rule():
 
 
 def test_covered_by_must_name_a_current_rule():
-    checked_requirements, problems = validate_requirements(
-        requirements((OVER_65, "decline", "made_up_rule")), TEXT, GUIDE, sample_rulebook()
+    checked_requirements, problems = validate(
+        requirements((OVER_65, "decline", "made_up_rule")), sample_rulebook()
     )
     assert problems == ["requirement 1: covered_by: there is no current rule 'made_up_rule'"]
 
@@ -152,9 +167,7 @@ def test_covered_by_must_name_a_current_rule():
 
 
 def test_a_rule_gets_its_requirements_quote_and_page():
-    checked_requirements, _ = validate_requirements(
-        requirements((BMI_40, "require_document")), TEXT, GUIDE, None
-    )
+    checked_requirements, _ = validate(requirements((BMI_40, "require_document")))
     rulebook, problems_by_rule, rules_without_requirement = build_normal_rules(
         draft(("high_bmi_report", 1)), checked_requirements
     )
@@ -164,9 +177,7 @@ def test_a_rule_gets_its_requirements_quote_and_page():
 
 
 def test_a_rule_pointing_to_no_requirement_is_left_out_and_reported():
-    checked_requirements, _ = validate_requirements(
-        requirements((BMI_40, "require_document")), TEXT, GUIDE, None
-    )
+    checked_requirements, _ = validate(requirements((BMI_40, "require_document")))
     rulebook, _, rules_without_requirement = build_normal_rules(
         draft(("high_bmi_report", 7)), checked_requirements
     )
@@ -175,9 +186,7 @@ def test_a_rule_pointing_to_no_requirement_is_left_out_and_reported():
 
 
 def test_a_rule_must_have_its_requirements_outcome():
-    checked_requirements, _ = validate_requirements(
-        requirements((BMI_40, "accept_with_terms")), TEXT, GUIDE, None
-    )
+    checked_requirements, _ = validate(requirements((BMI_40, "accept_with_terms")))
     # Accept with terms is referred (no outcome for terms yet), so require_document is wrong
     assert validate_rule_outcomes(draft(("high_bmi_report", 1)), checked_requirements) == {
         "high_bmi_report": [
@@ -191,11 +200,8 @@ def test_a_rule_must_have_its_requirements_outcome():
 
 
 def test_coverage_finds_requirements_with_no_rule():
-    checked_requirements, _ = validate_requirements(
-        requirements((BMI_40, "require_document"), (OVER_65, "decline"), (HEART, "accept")),
-        TEXT,
-        GUIDE,
-        None,
+    checked_requirements, _ = validate(
+        requirements((BMI_40, "require_document"), (OVER_65, "decline"), (HEART, "accept"))
     )
     not_handled = find_unanswered_requirements(draft(("high_bmi_report", 1)), checked_requirements)
     assert [r.number for r in not_handled] == [2, 3]  # an accept line needs an acceptance
@@ -209,11 +215,9 @@ def test_the_prompts_have_the_snapshot_the_text_and_the_numbered_requirements():
     first = build_requirements_prompt(GUIDE, TEXT, sample_rulebook())
     assert "File name: guidelines.pdf" in first
     assert "- max_age: IF age greater_than 65 THEN decline" in first
-    assert "[page 2]\nmedical report." in first
+    assert "[page 2]\n[3] medical report." in first
 
-    checked_requirements, _ = validate_requirements(
-        requirements((BMI_40, "require_document")), TEXT, GUIDE, None
-    )
+    checked_requirements, _ = validate(requirements((BMI_40, "require_document")))
     second = build_rules_prompt(checked_requirements, sample_rulebook())
     assert (
         f'1. (page 1, outcome: require_document) Summary of: {BMI_40}\n   Text: "{BMI_40}"'
@@ -261,7 +265,9 @@ class StepModel:
 
 
 def propose(model: StepModel, current: Rulebook | None = None):
-    service = RulesService(FakeStore(), FakeReader(), model, FakeRepository(current))
+    service = RulesService(
+        FakeStore(), FakeReader(), model, FakeRepository(current), max_quote_lines=20
+    )
     return asyncio.run(service.propose_from_guideline(GUIDE))
 
 
@@ -380,9 +386,7 @@ def test_an_accept_line_with_no_opposite_rule_is_listed_for_the_reviewer():
 
 
 def test_a_plain_rule_for_an_accept_line_is_flagged():
-    checked_requirements, _ = validate_requirements(
-        requirements((BMI_40, "accept")), TEXT, GUIDE, None
-    )
+    checked_requirements, _ = validate(requirements((BMI_40, "accept")))
     rulebook, problems_by_rule, _ = build_normal_rules(
         draft(("high_bmi_report", 1)), checked_requirements
     )
@@ -396,9 +400,7 @@ def test_a_plain_rule_for_an_accept_line_is_flagged():
 
 
 def test_an_acceptance_for_another_kind_of_requirement_is_flagged():
-    checked_requirements, _ = validate_requirements(
-        requirements((BMI_40, "refer")), TEXT, GUIDE, None
-    )
+    checked_requirements, _ = validate(requirements((BMI_40, "refer")))
     rules, _, problems = build_opposite_rules(
         draft(acceptances=[acceptance(1, condition("bmi", "less_than", 40))]), checked_requirements
     )
@@ -410,8 +412,8 @@ def test_an_acceptance_for_another_kind_of_requirement_is_flagged():
 
 
 def test_an_age_opposite_next_to_a_document_rule_for_60_to_64_is_fine():
-    checked_requirements, _ = validate_requirements(
-        requirements((OVER_65, "accept"), (BMI_40, "require_document")), TEXT, GUIDE, None
+    checked_requirements, _ = validate(
+        requirements((OVER_65, "accept"), (BMI_40, "require_document"))
     )
     ecg = {
         "requirement": 2,
@@ -443,9 +445,7 @@ def test_an_age_opposite_next_to_a_document_rule_for_60_to_64_is_fine():
             "acceptances": [acceptance(1, condition("age", "between", [18, 64]))],
         }
     )
-    proposal, problems = build_and_validate_rules(
-        answer, checked_requirements, None, TEXT, GUIDE, None
-    )
+    proposal, problems = build_and_validate_rules(answer, checked_requirements, None, GUIDE, None)
     assert problems == []
     assert len(proposal.rules) == 2
 
@@ -478,11 +478,9 @@ def test_a_repair_that_answers_nothing_keeps_the_old_answer():
 
 
 def test_problems_found_in_step_2_are_on_the_rule_and_sent_to_the_model():
-    checked_requirements, _ = validate_requirements(
-        requirements((BMI_40, "accept_with_terms")), TEXT, GUIDE, None
-    )
+    checked_requirements, _ = validate(requirements((BMI_40, "accept_with_terms")))
     proposal, problems = build_and_validate_rules(
-        draft(("high_bmi_report", 1)), checked_requirements, None, TEXT, GUIDE, None
+        draft(("high_bmi_report", 1)), checked_requirements, None, GUIDE, None
     )
     wrong_outcome = (
         "its outcome is require_document, but requirement 1 says accept_with_terms "
@@ -538,14 +536,11 @@ def test_no_judge_when_there_is_nothing_to_judge():
 
 
 def test_only_unanswered_and_wrong_requirements_are_sent_back():
-    checked_requirements, _ = validate_requirements(
-        requirements((BMI_40, "require_document"), (OVER_65, "decline"), (HEART, "refer")),
-        TEXT,
-        GUIDE,
-        None,
+    checked_requirements, _ = validate(
+        requirements((BMI_40, "require_document"), (OVER_65, "decline"), (HEART, "refer"))
     )
     answer = draft(("high_bmi_report", 1), ("too_old", 2, "refer"))  # 2: wrong outcome; 3: none
-    proposal, _ = build_and_validate_rules(answer, checked_requirements, None, TEXT, GUIDE, None)
+    proposal, _ = build_and_validate_rules(answer, checked_requirements, None, GUIDE, None)
     targets = find_requirements_to_repair(answer, proposal, checked_requirements)
     assert [target.number for target in targets] == [2, 3]
 

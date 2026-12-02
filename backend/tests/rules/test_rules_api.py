@@ -58,7 +58,7 @@ class FakeRepository:
 
 def service_with(current: Rulebook | None) -> tuple[RulesService, FakeRepository]:
     repository = FakeRepository(current)
-    return RulesService(None, None, None, repository), repository
+    return RulesService(None, None, None, repository, max_quote_lines=20), repository
 
 
 def additions(rules: list[dict]) -> Rulebook:

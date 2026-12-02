@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import Depends
 
 from app.applicants.service import ApplicantService
+from app.core.settings import settings
 from app.documents.dependencies import get_stores
 from app.documents.types import DocumentType
 from app.infrastructure.document_reader import DocumentReader
@@ -26,4 +27,6 @@ def get_applicant_service(
     repository: Annotated[RulebookRepository, Depends(get_rulebook_repository)],
 ) -> ApplicantService:
     # The applicant's files are in the "applicant" documents' container
-    return ApplicantService(stores[DocumentType.APPLICANT], reader, model, repository)
+    return ApplicantService(
+        stores[DocumentType.APPLICANT], reader, model, repository, settings.max_quote_lines
+    )

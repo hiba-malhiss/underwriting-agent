@@ -22,7 +22,7 @@ wording can be read and changed in one place.
 
 import json
 
-from app.infrastructure.document_reader import DocumentText
+from app.infrastructure.document_text import DocumentText
 from app.rules.domain.models import Rulebook
 from app.rules.domain.validation import OPERATORS_BY_VALUE_TYPE
 from app.rules.generation.extraction import Proposal
@@ -46,7 +46,8 @@ accepted on standard terms."""
 REQUIREMENTS_PROMPT = f"""You read health-insurance underwriting guidelines and list what they
 require of an applicant. Rules are written later, from your list.
 
-You get the guidelines' text (with [page N] markers) and {_SNAPSHOT_FORMAT}.
+You get the guidelines' text, each line numbered ("[12] …", with [page N] markers), and
+{_SNAPSHOT_FORMAT}.
 
 List EVERY statement that decides something about an applicant: who is eligible or not, which
 documents they must provide, which medical findings are accepted, accepted with terms, referred
@@ -61,10 +62,9 @@ eligibility or documents.
 You don't write rules here: you only copy what the text says.
 
 For each requirement:
-- quote: copy ONE continuous passage WORD FOR WORD from the text: a sentence, part of a
-  sentence, or one table row. Never paraphrase, never join separate sentences or table cells, and
-  never include "[page N]" markers or "[x]" / "[ ]" (those are checkboxes, and bullet points
-  are sometimes read as "[x]").
+- first_line, last_line: the numbers of the first and last line that state it (the same number
+  twice when one line states it). Point to the lines that state it, not a whole section; their
+  text is copied as the requirement's quote.
 - summary: one sentence that states the requirement in full, with its numbers, plan names and
   documents, so it can be understood without the text.
 - outcome: what the TEXT says happens to the applicant, nothing else:
@@ -85,7 +85,7 @@ def build_requirements_prompt(
     return (
         f"File name: {document_name}\n\n"
         f"CURRENT RULEBOOK (snapshot):\n{snapshot(current)}\n\n"
-        f"GUIDELINES TEXT:\n{text.with_page_markers()}"
+        f"GUIDELINES TEXT (numbered lines):\n{text.format_numbered_text()}"
     )
 
 
@@ -237,7 +237,8 @@ Rules describe exceptions: an applicant whom no rule catches is accepted on stan
 "refer" rule for an "accept_with_terms" requirement is right (there is no outcome for terms
 yet). A "decline" rule built from an accept line declines everyone the line doesn't accept.
 
-For each rule, check it against its words AND the other requirements:
+For each rule, check it against its words (the document's exact text, copied from the lines
+it came from: check they really state what the rule does) AND the other requirements:
 - Does it catch exactly the applicants its words are about? A rule that also catches applicants
   the words aren't about is wrong (words about applicants with a condition must test that they
   have it).
@@ -296,8 +297,8 @@ def build_repair_prompt(problems: list[str]) -> str:
 Send the WHOLE answer again with every problem fixed. Keep everything that had no problem
 exactly as it was. NEVER remove a requirement or a rule: if you can't fix one, keep it exactly as
 it is, and a person (the underwriter) will check it.
-- "quote not found": copy ONE continuous passage word for word from the guidelines text. If you
-  can't find it, keep the item as it is.
+- "aren't lines of the text, or are more than … lines": give the first and last line that
+  state the requirement, from the numbered text.
 - "no rule written for it": add the rule(s) for that requirement (for an accept requirement:
   its acceptance).
 - "is an accept line": move it to acceptances, written as the text says it.
