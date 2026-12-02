@@ -1,6 +1,15 @@
 """Read text: finding a quote and its page(s), including a paragraph split across two pages."""
 
-from app.infrastructure.document_reader import DocumentText, PageSpan, _readable_checkboxes
+import asyncio
+from types import SimpleNamespace
+
+from app.infrastructure.document_reader import (
+    DocumentReader,
+    DocumentText,
+    PageSpan,
+    TextLine,
+    _readable_checkboxes,
+)
 
 PAGE_1 = "1. Age limits\nApplicants over 65 years of age are\n"
 PAGE_2 = "not eligible for new coverage.\n2. Smoking\nSmokers are referred for review."
@@ -81,3 +90,125 @@ def test_dots_inside_numbers_still_count():
     document = DocumentText(text, [PageSpan(1, 0, len(text))])
     assert document.locate("HbA1c above 7.5%") == (1, 1)
     assert document.locate("HbA1c above 75%") is None
+
+
+# ---- Numbered lines: the LLM points to lines, code copies them as the quote ----
+
+
+def with_lines(text: DocumentText) -> DocumentText:
+    """The test text with its lines, as Document Intelligence would give them: one per line of
+    the content (here simply its line breaks), on the page where it starts."""
+    lines, offset = [], 0
+    for part in text.content.split("\n"):
+        if part.strip():
+            page = text.page_at(offset)
+            lines.append(TextLine(len(lines) + 1, offset, offset + len(part), page))
+        offset += len(part) + 1
+    return DocumentText(content=text.content, pages=text.pages, lines=lines)
+
+
+NUMBERED = with_lines(DOCUMENT)
+
+
+def test_the_llm_reads_build_numbered_lines_with_page_markers():
+    assert NUMBERED.format_numbered_text() == (
+        "[page 1]\n"
+        "[1] 1. Age limits\n"
+        "[2] Applicants over 65 years of age are\n"
+        "[page 2]\n"
+        "[3] not eligible for new coverage.\n"
+        "[4] 2. Smoking\n"
+        "[5] Smokers are referred for review."
+    )
+
+
+def test_quoted_lines_are_the_exact_text_as_one_passage_with_their_pages():
+    quoted = NUMBERED.get_evidence(2, 3, max_lines=20)
+    assert quoted.quote == "Applicants over 65 years of age are not eligible for new coverage."
+    assert (quoted.first_page, quoted.last_page) == (1, 2)  # across the page break
+
+
+def test_one_line_is_quoted_by_giving_it_as_first_and_last():
+    quoted = NUMBERED.get_evidence(5, 5, max_lines=20)
+    assert (quoted.quote, quoted.first_page, quoted.last_page) == (
+        "Smokers are referred for review.",
+        2,
+        2,
+    )
+
+
+def test_lines_that_dont_exist_or_too_many_lines_are_refused():
+    assert NUMBERED.get_evidence(0, 1, max_lines=20) is None
+    assert NUMBERED.get_evidence(4, 9, max_lines=20) is None  # there are 5 lines
+    assert NUMBERED.get_evidence(3, 2, max_lines=20) is None  # first after last
+    assert NUMBERED.get_evidence(1, 5, max_lines=4) is None  # more than the limit
+    assert NUMBERED.get_evidence(1, 4, max_lines=4) is not None
+
+
+def test_checkbox_padding_doesnt_show_in_a_quote():
+    content = _readable_checkboxes("Do you smoke? :selected: No\n")
+    text = with_lines(DocumentText(content=content, pages=[PageSpan(1, 0, len(content))]))
+    assert text.get_evidence(1, 1, max_lines=20).quote == "Do you smoke? [x] No"
+
+
+# ---- The reader keeps Document Intelligence's own lines, with their place on the page ----
+
+
+class FakeClient:
+    """Document Intelligence replaced by a fixed Layout result: two pages, each line with its
+    spans and polygon."""
+
+    def __init__(self, result):
+        self.result = result
+
+    async def begin_analyze_document(self, *args, **kwargs):
+        result = self.result
+
+        class Poller:
+            async def result(self):
+                return result
+
+        return Poller()
+
+
+def span(offset: int, length: int):
+    return SimpleNamespace(offset=offset, length=length)
+
+
+def test_the_reader_numbers_document_intelligences_lines_across_pages():
+    content = "Plan: family\nAge: 62\nBMI 36.5"
+    page_1 = SimpleNamespace(
+        page_number=1,
+        width=8.5,
+        height=11,
+        unit="inch",
+        spans=[span(0, 21)],
+        lines=[
+            SimpleNamespace(
+                content="Plan: family", spans=[span(0, 12)], polygon=[1, 1, 3, 1, 3, 1.2, 1, 1.2]
+            ),
+            SimpleNamespace(
+                content="Age: 62", spans=[span(13, 7)], polygon=[1, 2, 2, 2, 2, 2.2, 1, 2.2]
+            ),
+        ],
+    )
+    page_2 = SimpleNamespace(
+        page_number=2,
+        width=8.5,
+        height=11,
+        unit="inch",
+        spans=[span(21, 8)],
+        lines=[
+            SimpleNamespace(
+                content="BMI 36.5", spans=[span(21, 8)], polygon=[1, 1, 2, 1, 2, 1.2, 1, 1.2]
+            )
+        ],
+    )
+    result = SimpleNamespace(content=content, pages=[page_1, page_2])
+
+    text = asyncio.run(DocumentReader(FakeClient(result)).read(b"%PDF"))
+
+    assert [(line.number, line.page) for line in text.lines] == [(1, 1), (2, 1), (3, 2)]
+    assert text.lines[1].polygon == [1, 2, 2, 2, 2, 2.2, 1, 2.2]
+    assert (text.pages[0].width, text.pages[0].height, text.pages[0].unit) == (8.5, 11, "inch")
+    assert text.get_evidence(2, 3, max_lines=20).quote == "Age: 62 BMI 36.5"
