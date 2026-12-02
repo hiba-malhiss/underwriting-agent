@@ -88,7 +88,10 @@ class ApplicantService:
         # 3. The other values: found by the LLM in each document, at the same time, validated
         extractable = get_extractable_parameters(parameters)
         found_per_document = await asyncio.gather(
-            *(self._extract_document_parameters(document.name, extractable) for document in documents)
+            *(
+                self._extract_document_parameters(document.name, extractable)
+                for document in documents
+            )
         )
         values = merge_extracted_values([v for found in found_per_document for v in found])
 
