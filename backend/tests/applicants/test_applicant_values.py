@@ -92,3 +92,11 @@ def test_only_values_with_problems_means_not_used():
     )
     assert bmi.value is None
     assert bmi.problems == ["a.pdf: quote not found in the document"]
+
+
+def test_a_yes_no_document_parameter_is_left_missing_not_filled():
+    # A rulebook saved before document parameters had to be lists can still have one: it must
+    # stay missing, so its rules say "missing data" instead of passing on a made-up value
+    yes_no = parameter("ecg_within_6_months", "boolean", "document")
+    values = resolve_document_parameters({"report.pdf": ["ecg"]}, [DOCUMENTS, yes_no])
+    assert values == {"documents_provided": ["ecg"]}

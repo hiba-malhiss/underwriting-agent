@@ -61,12 +61,15 @@ def get_document_types(parameters: list[Parameter]) -> list[str]:
 def resolve_document_parameters(
     types_by_file: dict[str, list[str]], parameters: list[Parameter]
 ) -> dict[str, list[str]]:
-    """Each document parameter's value: the document types given to any file that it allows."""
+    """Each document parameter's value: the document types given to any file that it allows.
+    Only list parameters are filled (the one valid shape); any other document parameter, e.g. a
+    yes/no one in a rulebook saved before that check, is left missing, so its rules say
+    "missing data" instead of passing on a made-up value."""
     provided = {document_type for types in types_by_file.values() for document_type in types}
     return {
         parameter.name: [value for value in parameter.allowed_values or [] if value in provided]
         for parameter in parameters
-        if parameter.kind == "document"
+        if parameter.kind == "document" and parameter.value_type == "list"
     }
 
 
