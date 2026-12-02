@@ -12,11 +12,19 @@ interface Props {
   problems?: string[]; // found by code
   judgeVerdict?: JudgeVerdict | null; // the judge's verdict, on suggested rules
   before?: ReactNode; // e.g. the approve checkbox
+  children?: ReactNode; // shown under the rule, e.g. an applicant's result for it
 }
 
 // One rule, like a rule engine shows it: IF [conditions] THEN [outcome], with the guideline
 // sentence it comes from (click it to see it in the document)
-export function RuleItem({ rule, parameters, problems = [], judgeVerdict, before }: Props) {
+export function RuleItem({
+  rule,
+  parameters,
+  problems = [],
+  judgeVerdict,
+  before,
+  children,
+}: Props) {
   return (
     <li className="space-y-3 rounded-lg border bg-card p-4">
       <div className="flex items-start gap-3">
@@ -60,6 +68,8 @@ export function RuleItem({ rule, parameters, problems = [], judgeVerdict, before
       ))}
 
       {judgeVerdict && <JudgeVerdictNote judgeVerdict={judgeVerdict} />}
+
+      {children}
     </li>
   );
 }

@@ -2,6 +2,7 @@ import { toast } from "sonner";
 import { type ApplicantDocument, useCheckApplicant } from "@/api/applicants";
 import { useDeleteDocument, useDocumentsQuery, useUploadDocument } from "@/api/documents";
 import { useCurrentRulebook } from "@/api/rules";
+import { CheckResults } from "@/components/applicants/CheckResults/CheckResults";
 import { DocumentTypes } from "@/components/applicants/DocumentTypes/DocumentTypes";
 import { DocumentList } from "@/components/documents/DocumentList/DocumentList";
 import { DocumentUpload } from "@/components/documents/DocumentUpload/DocumentUpload";
@@ -57,6 +58,13 @@ export function ApplicantPage() {
             There are no approved rules yet: save rules from the guidelines first.
           </p>
         ))}
+      {check.data && (
+        <CheckResults
+          result={check.data}
+          parameters={current.data?.parameters ?? []}
+          filenames={new Map((documents.data ?? []).map((d) => [d.name, d.filename]))}
+        />
+      )}
     </div>
   );
 }
