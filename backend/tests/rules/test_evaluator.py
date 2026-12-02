@@ -3,6 +3,7 @@
 import pytest
 
 from app.rules.domain.evaluator import evaluate
+from app.rules.domain.models import Rulebook
 from tests.rules.sample import sample_rulebook
 
 
@@ -18,7 +19,7 @@ def test_a_healthy_applicant_passes_every_rule():
         "diabetes_review": "passed",
         "heart_review": "passed",  # a judgment rule only applies to the applicants it's about
     }
-    assert r["max_age"].explanation == "age is 40 (not more than 65)"
+    assert r["max_age"].explanation == "age 40 is not more than 65"
 
 
 # A judgment rule: its conditions say who it's about, an underwriter decides for them
@@ -26,9 +27,7 @@ def test_a_judgment_rule_goes_to_an_underwriter_only_when_its_conditions_are_tru
     heart = {"age": 40, "bmi": 24, "smoker": False, "conditions": ["heart_disease"]}
     r = results(heart)["heart_review"]
     assert (r.status, r.outcome) == ("needs_judgment", "refer")
-    assert (
-        r.explanation == "Underwriter review: conditions is heart_disease (includes heart_disease)"
-    )
+    assert r.explanation == "Underwriter review: conditions includes heart disease"
 
     assert results({**heart, "conditions": []})["heart_review"].status == "passed"
     assert results({**heart, "conditions": None})["heart_review"].status == "missing_data"
@@ -37,7 +36,7 @@ def test_a_judgment_rule_goes_to_an_underwriter_only_when_its_conditions_are_tru
 def test_a_rule_not_passed_gives_its_outcome_and_explanation():
     r = results({"age": 70, "bmi": 24, "smoker": True, "conditions": []})
     assert (r["max_age"].status, r["max_age"].outcome) == ("not_passed", "decline")
-    assert r["max_age"].explanation == "age is 70 (more than 65)"
+    assert r["max_age"].explanation == "age 70 is more than 65"
     assert (r["smoker_review"].status, r["smoker_review"].outcome) == (
         "not_passed",
         "refer",
@@ -72,3 +71,72 @@ def test_a_value_of_the_wrong_type_is_missing_data():
     r = results({"age": "seventy"})
     assert r["max_age"].status == "missing_data"
     assert r["max_age"].missing_parameters == ["age"]
+
+
+# ---- Explanations: only the conditions that decided the result, in plain words ----
+
+
+def documents_rule():
+    """IF the documents don't include any one of: emirates id front, emirates id back, passport
+    copy THEN ask for a document."""
+    return Rulebook.model_validate(
+        {
+            "parameters": [],
+            "rules": [
+                {
+                    "name": "documents",
+                    "description": "Every applicant gives these documents",
+                    "rule_type": "automatic",
+                    "conditions": {
+                        "match": "any",
+                        "items": [
+                            {
+                                "parameter": "documents_provided",
+                                "operator": "not_contains",
+                                "value": document,
+                            }
+                            for document in (
+                                "emirates_id_front",
+                                "emirates_id_back",
+                                "passport_copy",
+                            )
+                        ],
+                    },
+                    "outcome": "require_document",
+                    "source": {"document": "g.pdf", "quote": "q"},
+                }
+            ],
+        }
+    )
+
+
+def test_an_any_rule_that_applies_gives_only_the_conditions_that_were_met():
+    [result] = evaluate(documents_rule(), {"documents_provided": ["emirates_id_front"]})
+    assert result.status == "not_passed"
+    assert result.explanation == (
+        "documents provided doesn't include emirates id back; "
+        "documents provided doesn't include passport copy"
+    )
+
+
+def test_an_any_rule_that_passes_gives_all_its_conditions():
+    provided = ["emirates_id_front", "emirates_id_back", "passport_copy"]
+    [result] = evaluate(documents_rule(), {"documents_provided": provided})
+    assert result.status == "passed"
+    assert result.explanation == (
+        "documents provided includes emirates id front; "
+        "documents provided includes emirates id back; "
+        "documents provided includes passport copy"
+    )
+
+
+def test_an_all_rule_that_passes_gives_only_the_condition_not_met():
+    # diabetes AND (bmi > 30 OR smoker): no diabetes is the only reason it passes
+    r = results({"age": 40, "bmi": 33, "smoker": True, "conditions": []})
+    assert r["diabetes_review"].status == "passed"
+    assert r["diabetes_review"].explanation == "conditions doesn't include diabetes type 2"
+
+
+def test_missing_parameters_are_named_in_words():
+    r = results({"age": 40, "smoker": False, "conditions": ["diabetes_type_2"]})  # no bmi
+    assert r["diabetes_review"].explanation == "Missing: bmi"
