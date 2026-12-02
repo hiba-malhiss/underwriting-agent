@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.applicants.controller import router as applicants_router
 from app.core.error_handlers import register_error_handlers
 from app.core.settings import settings
 from app.documents.controller import router as documents_router
@@ -74,6 +75,7 @@ app = FastAPI(title="Health Insurance Underwriting Agent", lifespan=lifespan)
 register_error_handlers(app)
 app.include_router(documents_router)
 app.include_router(rules_router)
+app.include_router(applicants_router)
 
 
 @app.get("/health")

@@ -14,7 +14,9 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.rules.domain.models import Parameter
+from app.rules.domain.evaluator import RuleResult
+from app.rules.domain.models import Parameter, Rulebook
+from app.rules.generation.parameter_checks import iter_conditions
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,25 @@ def resolve_document_parameters(
 def get_extractable_parameters(parameters: list[Parameter]) -> list[Parameter]:
     """The parameters the LLM looks for in the documents: all but the document parameters."""
     return [parameter for parameter in parameters if parameter.kind != "document"]
+
+
+def find_missing_documents(
+    rulebook: Rulebook, results: list[RuleResult], document_values: dict[str, list[str]]
+) -> list[str]:
+    """The document types the applicant still has to give: those a not-passed "require
+    document" rule tests for ("documents_provided not_contains <type>") and nobody gave."""
+    rules_by_name = {rule.name: rule for rule in rulebook.rules}
+    missing = []
+    for result in results:
+        rule = rules_by_name.get(result.rule_name)
+        if result.status != "not_passed" or rule is None or rule.outcome != "require_document":
+            continue
+        for condition in iter_conditions(rule.conditions) if rule.conditions else []:
+            provided = document_values.get(condition.parameter)
+            asked_for = condition.operator == "not_contains" and provided is not None
+            if asked_for and condition.value not in provided:
+                missing.append(condition.value)
+    return list(dict.fromkeys(missing))
 
 
 def merge_extracted_values(values: list[ValidatedValue]) -> list[ApplicantValue]:
