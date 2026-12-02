@@ -23,6 +23,21 @@ export const VALUE_TYPE_LABELS: Record<Parameter["value_type"], string> = {
 
 export type ParameterLookup = Map<string, Parameter>;
 
+// The document types a file can have: the allowed values of the document parameters
+// (mirrors backend applicants/domain/values.py → get_document_types)
+export function documentTypes(parameters: Parameter[]): string[] {
+  const types = parameters
+    .filter((parameter) => parameter.kind === "document")
+    .flatMap((parameter) => parameter.allowed_values ?? []);
+  return [...new Set(types)];
+}
+
+// A code like "medical_report" as words: "Medical report"
+export function readableCode(code: string): string {
+  const words = code.replaceAll("_", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export function isCondition(node: Condition | ConditionGroup): node is Condition {
   return "parameter" in node;
 }

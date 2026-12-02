@@ -17,6 +17,7 @@ export default defineConfig({
     proxy: {
       "/documents": BACKEND,
       "/rules": BACKEND,
+      "/applicants": BACKEND,
       "/health": BACKEND,
     },
   },
