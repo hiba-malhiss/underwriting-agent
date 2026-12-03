@@ -46,8 +46,8 @@ accepted on standard terms."""
 REQUIREMENTS_PROMPT = f"""You read health-insurance underwriting guidelines and list what they
 require of an applicant. Rules are written later, from your list.
 
-You get the guidelines' text, each line numbered ("[12] …", with [page N] markers), and
-{_SNAPSHOT_FORMAT}.
+You get the guidelines' text, each line numbered ("[12] …", with [page N] markers; a row with
+checkboxes is one entry over several lines, "[3–5] …"), and {_SNAPSHOT_FORMAT}.
 
 List EVERY statement that decides something about an applicant: who is eligible or not, which
 documents they must provide, which medical findings are accepted, accepted with terms, referred

@@ -31,12 +31,19 @@ HEART = "Heart conditions are at the underwriter's discretion."
 def lines_of(quote: str) -> tuple[int, int]:
     """The first and last line of TEXT that hold `quote` (lines 99–99, which don't exist, for a
     sentence that isn't in the text): what the LLM answers instead of writing the quote."""
-    content = TEXT.content.replace("\n", " ")
-    start = content.find(quote)
+    joined, line_starts = "", []  # the lines joined by spaces, and where each one starts
+    for line in TEXT.lines:
+        line_starts.append(len(joined))
+        joined += line.text + " "
+    start = joined.find(quote)
     if start == -1:
         return 99, 99
     end = start + len(quote) - 1
-    numbers = [line.number for line in TEXT.lines if line.start <= end and start <= line.end]
+    numbers = [
+        line.number
+        for line, line_start in zip(TEXT.lines, line_starts, strict=True)
+        if line_start <= end and start < line_start + len(line.text)
+    ]
     return numbers[0], numbers[-1]
 
 

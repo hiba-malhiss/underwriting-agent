@@ -1,25 +1,24 @@
-"""Reads documents (PDFs, scans) into text with Azure Document Intelligence (Layout model).
+"""Reads documents (PDFs, scans) with Azure Document Intelligence (Layout model), into the
+numbered text the LLM reads (infrastructure/document_text.py).
 
-The text comes back as ONE continuous string in reading order, not page by page, so a paragraph
-that starts at the bottom of one page and ends on the next stays whole. Where each page starts
-and ends inside that string is kept too, and Document Intelligence's own lines, each with its
-place in the text (spans) and on its PDF page (polygon): see infrastructure/document_text.py.
+The flow:
+1. read(): the Layout call. It returns, per page, the lines, words and checkboxes (selection
+   marks) with their place on the page (polygons), and the tables with their cells.
+2. _build_document_text(): each page in reading order, with each checkbox linked to its option
+   (infrastructure/page_layout.py); its lines are numbered across the whole document.
 
 The identity needs the 'Cognitive Services User' role on the resource. Document Intelligence runs
 on the Foundry (AI Services) resource, so its endpoint is the same.
 """
 
 from azure.ai.documentintelligence.aio import DocumentIntelligenceClient
-from azure.ai.documentintelligence.models import AnalyzeDocumentRequest
+from azure.ai.documentintelligence.models import AnalyzeDocumentRequest, AnalyzeResult
 from azure.core.credentials_async import AsyncTokenCredential
 from azure.core.exceptions import AzureError, HttpResponseError
 
 from app.core.errors import BadGatewayError
-from app.infrastructure.document_text import DocumentText, PageSpan, TextLine
-
-# How Layout writes the checkboxes it sees, and how we show them: a ticked box matters (e.g.
-# "Do you smoke? [x] Yes [ ] No"), so it's kept in a form the LLM reads easily
-_CHECKBOX_MARKS = {":selected:": "[x]", ":unselected:": "[ ]"}
+from app.infrastructure.document_text import CheckboxRow, DocumentText, PageSize, TextLine
+from app.infrastructure.page_layout import PageCheckboxRow, PageLine, read_page_layout
 
 
 class DocumentReadError(BadGatewayError):
@@ -45,7 +44,7 @@ class DocumentReader:
             poller = await self._client.begin_analyze_document(
                 "prebuilt-layout",
                 AnalyzeDocumentRequest(bytes_source=data),
-                # Count characters like Python does, so page offsets match the string
+                # Count characters like Python does, so the spans' offsets match its strings
                 string_index_type="unicodeCodePoint",
             )
             result = await poller.result()
@@ -58,59 +57,39 @@ class DocumentReader:
             raise DocumentReadError(f"Couldn't read the document: {error.message}") from error
         except AzureError as error:
             raise DocumentReadError("Document Intelligence couldn't be reached") from error
-
-        pages = [
-            PageSpan(
-                number=page.page_number,
-                start=page.spans[0].offset,
-                end=page.spans[-1].offset + page.spans[-1].length,
-                width=page.width,
-                height=page.height,
-                unit=page.unit,
-            )
-            for page in result.pages or []
-            if page.spans
-        ]
-        return DocumentText(
-            content=_readable_checkboxes(result.content or ""),
-            pages=pages,
-            lines=_build_numbered_lines(result.pages or []),
-        )
+        return _build_document_text(result)
 
     async def close(self) -> None:
         await self._client.close()
 
 
-def _build_numbered_lines(pages) -> list[TextLine]:
-    """Document Intelligence's lines, page by page in reading order, numbered from 1. A line's
-    place in the text runs from its first span to its last (so a checkbox mark inside the line is
-    part of it)."""
-    lines = []
-    for page in pages:
-        for line in page.lines or []:
-            if not line.spans:
-                continue
-            start = min(span.offset for span in line.spans)
-            end = max(span.offset + span.length for span in line.spans)
-            lines.append(
-                TextLine(
-                    number=len(lines) + 1,
-                    start=start,
-                    end=end,
-                    page=page.page_number,
-                    polygon=list(line.polygon or []),
+def _build_document_text(result: AnalyzeResult) -> DocumentText:
+    """Every page in reading order, its lines numbered from 1 across the document. A checkbox
+    row's lines get numbers one after another, and the row keeps them as a CheckboxRow."""
+    pages: list[PageSize] = []
+    lines: list[TextLine] = []
+    checkbox_rows: list[CheckboxRow] = []
+    for page in result.pages or []:
+        pages.append(
+            PageSize(number=page.page_number, width=page.width, height=page.height, unit=page.unit)
+        )
+        for page_item in read_page_layout(page, result.tables or []):
+            if isinstance(page_item, PageCheckboxRow):
+                first_line_number = len(lines) + 1
+                for line in page_item.lines:
+                    lines.append(_to_text_line(line, len(lines) + 1, page.page_number))
+                checkbox_rows.append(
+                    CheckboxRow(
+                        first_line=first_line_number,
+                        last_line=len(lines),
+                        checkboxes=page_item.checkboxes,
+                        text_for_llm=page_item.text_for_llm,
+                    )
                 )
-            )
-    return lines
+            else:
+                lines.append(_to_text_line(page_item, len(lines) + 1, page.page_number))
+    return DocumentText(pages=pages, lines=lines, checkbox_rows=checkbox_rows)
 
 
-def _readable_checkboxes(content: str) -> str:
-    """ ":selected:" → "[x]" and ":unselected:" → "[ ]", padded with spaces to the same length,
-    so every page's offsets stay correct."""
-    for mark, shown in _CHECKBOX_MARKS.items():
-        # ljust() بتضيف مسافات على يمين النص حتى يصير بنفس الطول الأصلي.
-        # مثلاً:
-        #   ":selected:"  # 10 characters
-        #   "[x]"         # 3 characters → "[x]" + 7 spaces = 10 characters
-        content = content.replace(mark, shown.ljust(len(mark)))
-    return content
+def _to_text_line(line: PageLine, number: int, page_number: int) -> TextLine:
+    return TextLine(number=number, text=line.text, page=page_number, polygon=line.polygon)

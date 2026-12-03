@@ -12,7 +12,7 @@ For each suggested parameter:
 
 from dataclasses import dataclass, field
 
-from app.rules.domain.models import Condition, ConditionGroup, Parameter, Rule
+from app.rules.domain.models import Parameter, Rule, iterate_conditions
 
 # Starts the note on a parameter that gains allowed values: a note for the reviewer, not a mistake
 # for the model to fix
@@ -89,14 +89,5 @@ def used_parameters(rules: list[Rule]) -> set[str]:
         condition.parameter
         for rule in rules
         if rule.conditions
-        for condition in iter_conditions(rule.conditions)
+        for condition in iterate_conditions(rule.conditions)
     }
-
-
-def iter_conditions(node: Condition | ConditionGroup):
-    """Every condition in a (nested) group."""
-    if isinstance(node, Condition):
-        yield node
-        return
-    for item in node.items:
-        yield from iter_conditions(item)

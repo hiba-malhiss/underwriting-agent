@@ -14,10 +14,9 @@ from app.applicants.service import (
     CheckRejectedError,
     NoRulesError,
 )
-from app.infrastructure.document_text import DocumentText, PageSpan
 from app.rules.domain.models import Rulebook
 from app.rules.persistence.repository import RulebookVersion
-from tests.infrastructure.test_document_text import with_lines
+from tests.infrastructure.sample_text import numbered_text
 
 APPLICANT = uuid4()
 REPORT = f"{APPLICANT}/report.pdf"
@@ -82,7 +81,7 @@ class FakeFiles:
 class FakeReader:
     async def read(self, data):
         content = TEXTS[data.decode()]
-        return with_lines(DocumentText(content, [PageSpan(1, 0, len(content))]))
+        return numbered_text(content)
 
 
 class FakeModel:

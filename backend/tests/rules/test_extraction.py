@@ -1,21 +1,15 @@
 """Checks on the LLM's suggestions: what's skipped, and which item each problem belongs to. The
 LLM is replaced by a fixed answer (the whole flow is in test_requirements.py)."""
 
-from app.infrastructure.document_text import DocumentText, PageSpan
 from app.rules.domain.models import Parameter, Rulebook
 from app.rules.generation.extraction import check_suggestions
-from tests.infrastructure.test_document_text import with_lines
+from tests.infrastructure.sample_text import numbered_text
 from tests.rules.sample import sample_rulebook
 
 GUIDE = "guidelines.pdf"
 PAGE_1 = "Applicants over 65 years of age are not eligible.\nA BMI above 40 requires a\n"
 PAGE_2 = "medical report.\nHeart conditions are at the underwriter's discretion."
-TEXT = with_lines(
-    DocumentText(
-        PAGE_1 + PAGE_2,
-        [PageSpan(1, 0, len(PAGE_1)), PageSpan(2, len(PAGE_1), len(PAGE_1) + len(PAGE_2))],
-    )
-)
+TEXT = numbered_text(PAGE_1, PAGE_2)
 
 
 def source(quote: str) -> dict:

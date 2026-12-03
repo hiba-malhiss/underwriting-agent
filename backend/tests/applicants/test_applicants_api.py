@@ -45,7 +45,12 @@ def test_a_check_answers_each_rule_with_its_rule_the_values_and_the_missing_docu
     assert body["missing_documents"] == ["ecg"]
     bmi = next(value for value in body["values"] if value["parameter"] == "bmi")
     assert bmi["value"] == 37
-    assert bmi["sources"][0] == {"document": REPORT, "page": 1, "quote": "Body mass index: 37"}
+    assert bmi["sources"][0] == {
+        "document": REPORT,
+        "page": 1,
+        "quote": "Body mass index: 37",
+        "checkboxes": [],
+    }
 
 
 def test_an_unknown_document_type_answers_400():

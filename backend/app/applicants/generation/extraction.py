@@ -1,9 +1,10 @@
 """The LLM's answer for one document (the values it found, each with the lines that show it),
-and its validation by code: the parameter exists, the value fits it, and the lines exist (their
-exact text is copied as the quote, with its page). Nothing is dropped: a value with problems is
-kept with them, and merging leaves it unused."""
+and its validation by code: the parameter exists, the value fits it, the lines exist (their
+exact text is copied as the quote, with its page and the boxes of its form rows), and none of
+those boxes is unclear (a box not linked to an option is never read). Nothing is dropped: a
+value with problems is kept with them, and merging leaves it unused."""
 
-from app.applicants.domain.values import ValidatedValue, ValueSource
+from app.applicants.domain.values import SourceCheckbox, ValidatedValue, ValueSource
 from app.infrastructure.document_text import DocumentText
 from app.rules.domain.models import Parameter, Scalar, Strict
 from app.rules.domain.validation import value_problem
@@ -60,11 +61,23 @@ def validate_extracted_values(
 def build_value_source(
     text: DocumentText, document_name: str, first_line: int, last_line: int, max_lines: int
 ) -> tuple[ValueSource, list[str]]:
-    """The value's source made of those lines: their exact text and first page. Lines that don't
-    exist, or too many of them, are a problem (the source then only says which lines)."""
+    """The value's source made of those lines: their exact text, first page and checkboxes.
+    Lines that don't exist, or too many of them, are a problem (the source then only says which
+    lines); so is a box among them that isn't linked to an option (the underwriter checks it)."""
     evidence = text.get_evidence(first_line, last_line, max_lines)
     lines = f"lines {first_line}–{last_line}"
     if evidence is None:
         problem = f"{lines} aren't lines of the document, or are more than {max_lines} lines"
         return ValueSource(document=document_name, page=None, quote=lines), [problem]
-    return ValueSource(document=document_name, page=evidence.first_page, quote=evidence.quote), []
+    source = ValueSource(
+        document=document_name,
+        page=evidence.first_page,
+        quote=evidence.quote,
+        checkboxes=[
+            SourceCheckbox(is_ticked=checkbox.is_ticked, option=checkbox.option)
+            for checkbox in evidence.checkboxes
+        ],
+    )
+    if any(checkbox.option is None for checkbox in evidence.checkboxes):
+        return source, ["a box isn't clearly linked to an option: check the document"]
+    return source, []

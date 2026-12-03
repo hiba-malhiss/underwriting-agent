@@ -15,15 +15,26 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.rules.domain.evaluator import RuleResult
-from app.rules.domain.models import Parameter, Rulebook
-from app.rules.generation.parameter_checks import iter_conditions
+from app.rules.domain.models import Parameter, Rulebook, iterate_conditions
+
+
+@dataclass(frozen=True)
+class SourceCheckbox:
+    """A box in the value's lines: ticked or not, and the option it stands for (None when it
+    isn't clearly linked to one)."""
+
+    is_ticked: bool
+    option: str | None
 
 
 @dataclass(frozen=True)
 class ValueSource:
     document: str  # the file's stored name
-    page: int | None  # None when the quote wasn't found
-    quote: str
+    page: int | None  # None when the lines don't exist
+    quote: str  # the lines' exact text (Document Intelligence's words)
+    # The boxes of the form rows among those lines, each linked to its option by its place on
+    # the page: kept apart from the quote
+    checkboxes: list[SourceCheckbox] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -89,7 +100,7 @@ def find_missing_documents(
         rule = rules_by_name.get(result.rule_name)
         if result.status != "not_passed" or rule is None or rule.outcome != "require_document":
             continue
-        for condition in iter_conditions(rule.conditions) if rule.conditions else []:
+        for condition in iterate_conditions(rule.conditions) if rule.conditions else []:
             provided = document_values.get(condition.parameter)
             asked_for = condition.operator == "not_contains" and provided is not None
             if asked_for and condition.value not in provided:

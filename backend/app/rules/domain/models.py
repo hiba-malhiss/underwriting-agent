@@ -19,6 +19,7 @@ Pydantic models, so the same shapes give the API's schemas and the LLM's strict 
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -135,3 +136,12 @@ class Rulebook(Strict):
 
     parameters: list[Parameter]
     rules: list[Rule]
+
+
+def iterate_conditions(node: Condition | ConditionGroup) -> Iterator[Condition]:
+    """Every condition in a (nested) group."""
+    if isinstance(node, Condition):
+        yield node
+        return
+    for item in node.items:
+        yield from iterate_conditions(item)
